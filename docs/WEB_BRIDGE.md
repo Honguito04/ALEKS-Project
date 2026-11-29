@@ -6,7 +6,7 @@ La automatización requiere **Chrome de escritorio 116 o posterior**, la extensi
 
 ## Actualización de versiones
 
-La conexión muestra **Web 0.6.2 · Extensión 0.6.2** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
+La conexión muestra **Web 0.6.3 · Extensión 0.6.3** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
 
 ## Primera prueba en Windows
 
@@ -24,6 +24,8 @@ El inicio local no publica la web. La computadora debe seguir encendida para ser
 ## Qué puede hacer el recorrido
 
 En ejercicios de selección única o múltiple, el lector busca un grupo de casillas o botones con etiquetas visibles asociado al enunciado. Si el grupo está vacío, pulsa **Consultar vista previa** para revisar el texto de las opciones propuestas. Luego marca **Autorizo seleccionar opciones, verificar y avanzar**. El recorrido comprueba todas las marcas antes de pulsar **Verificar**.
+
+La extensión comprueba varias zonas visibles de cada casilla. También puede usar una etiqueta HTML vinculada a esa misma opción. Si la casilla y su etiqueta están tapadas, el recorrido se detiene antes de verificar.
 
 Con la pestaña vinculada, puedes marcar la casilla de autorización y pulsar **Autorizar e iniciar recorrido** aunque falte un requisito. Si el ejercicio es incompatible o falta la vista previa, la web muestra el motivo junto al botón y el recorrido no se inicia. **Copiar diagnóstico de controles** comparte los motivos y cantidades observados sin incluir el HTML, el enunciado ni las credenciales. Las opciones que dependen de un diagrama requieren revisión manual.
 

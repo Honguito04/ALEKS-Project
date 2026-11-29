@@ -3,6 +3,7 @@ import { currentAleksPromptGuard, parsePromptMath, promptMathText, readAleksProm
 import { assistChoiceSchema, type AssistChoice } from './shared';
 
 const controlSelector = 'input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"],select';
+const interactiveSelector = 'a[href],button,input,select,textarea,summary,[contenteditable="true"],[role="button"],[role="link"],[role="checkbox"],[role="radio"],[role="option"],[role="menuitem"]';
 const groupSelector = 'fieldset,[role="group"],[role="radiogroup"],table,ul,ol';
 const outsideActivity = 'nav,header,footer,aside,dialog,[role="dialog"],[role="navigation"],[inert],[aria-hidden="true"],#result_feedback_alert';
 const instructions = /^(?:[¿¡]\s*)?(?:marc(?:a|ar|e)|seleccion(?:a|ar|e)|el(?:ige|egir|ija)|escog(?:e|er|a)|check|select|choose)\b/iu;
@@ -12,6 +13,7 @@ const normalize = (text: string) => text.replace(/https?:\/\/[^\s<>]+/giu, '[enl
 type Option = {
   node: HTMLElement;
   target: HTMLElement;
+  alternate?: HTMLLabelElement;
   selected: boolean;
   disabled: boolean;
 };
@@ -212,12 +214,14 @@ function scan(document: Document): { diagnostic: Diagnostic; observed?: ChoiceGr
       const labels = associatedLabels(node);
       const label = optionLabel(node, group, labels);
       const named = node.getAttribute('aria-label')?.trim();
-      const target = visible(node) ? node : labels[0];
+      const linkedLabel = labels.length === 1 && group.contains(labels[0]) && !disabled(labels[0]) &&
+        !labels[0].closest(interactiveSelector) ? labels[0] : undefined;
+      const target = visible(node) ? node : linkedLabel;
       const role = node.getAttribute('role');
       if (!label || !target || (named && normalize(named) !== label) ||
           node.closest('a[href]') || (native(node) ? (role !== null && role !== node.type) : !node.matches('div,span,button')) ||
           (node.localName === 'button' && (node as HTMLButtonElement).type !== 'button') ||
-          candidates.some(other => other !== node && (node.contains(other) || target.contains(other)))) {
+          candidates.some(other => other !== node && (node.contains(other) || target.contains(other) || linkedLabel?.contains(other)))) {
         return unavailable('Alguna opción no tiene una etiqueta visible y un control propios.');
       }
       const ariaChecked = node.getAttribute('aria-checked');
@@ -227,7 +231,8 @@ function scan(document: Document): { diagnostic: Diagnostic; observed?: ChoiceGr
         return unavailable('No se puede comprobar qué opciones están marcadas.');
       }
       descriptors.push({ key: `option_${index + 1}`, label });
-      options.push({ node, target, selected, disabled: disabled(node) || disabled(target) || Boolean(node.closest('fieldset:disabled')) });
+      options.push({ node, target, alternate: target === node ? linkedLabel : undefined, selected,
+        disabled: disabled(node) || disabled(target) || Boolean(node.closest('fieldset:disabled')) });
     }
     return observe(kind, descriptors, options, group);
   }
@@ -244,11 +249,25 @@ export function aleksChoiceDiagnostics(document: Document): Diagnostic {
 }
 
 function reachable(target: HTMLElement) {
-  const box = target.getBoundingClientRect();
-  const hit = target.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-  const interactive = hit?.closest('a[href],button,input,select,textarea,[role="button"],[role="link"],[role="checkbox"],[role="radio"]');
-  return Boolean(hit && target.contains(hit) && (!interactive || interactive === target ||
-    (target.localName === 'label' && (target as HTMLLabelElement).control === interactive)));
+  const document = target.ownerDocument;
+  const viewport = document.documentElement;
+  const labelControl = target.localName === 'label' ? (target as HTMLLabelElement).control : null;
+  if (target.parentElement?.closest(interactiveSelector)) return false;
+  // Se prueban zonas pintadas del control, incluso si una etiqueta ocupa varias líneas.
+  for (const box of [...target.getClientRects()].slice(0, 12)) {
+    const left = Math.max(0, box.left), right = Math.min(viewport.clientWidth, box.right);
+    const top = Math.max(0, box.top), bottom = Math.min(viewport.clientHeight, box.bottom);
+    if (left >= right || top >= bottom) continue;
+    for (const x of [0.5, 0.2, 0.8]) for (const y of [0.5, 0.2, 0.8]) {
+      const hit = document.elementFromPoint(left + (right - left) * x, top + (bottom - top) * y);
+      if (!hit || !target.contains(hit)) continue;
+      const interactive = hit.closest(interactiveSelector);
+      const label = hit.closest('label');
+      if (label && label !== target && label.control !== target) continue;
+      if (!interactive || interactive === target || interactive === labelControl) return true;
+    }
+  }
+  return false;
 }
 
 // Las opciones de un menú cerrado carecen de una caja propia en el DOM.
@@ -286,7 +305,8 @@ export async function markAleksChoice(
     const current = inspectAleksChoice(document);
     if (!before || !current?.enabled || current.prompt !== before.prompt || current.group !== before.group ||
         current.signature !== before.signature || !samePrompt() ||
-        current.options.some((option, index) => option.node !== before.options[index].node || option.target !== before.options[index].target)) {
+        current.options.some((option, index) => option.node !== before.options[index].node || option.target !== before.options[index].target ||
+          option.alternate !== before.options[index].alternate)) {
       throw Error('Cambiaron el ejercicio o sus opciones. No se entregó la selección.');
     }
     return current;
@@ -300,11 +320,15 @@ export async function markAleksChoice(
   for (const [index, option] of choice.options.entries()) {
     if (!selected.has(option.key)) continue;
     confirmSelection();
-    const { target, node } = before.options[index];
+    const { target, alternate, node } = before.options[index];
     target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    if (!reachable(target)) {
+      (alternate ?? target).scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+    }
     await authorize?.();
     confirmSelection();
-    if (!reachable(target)) throw Error('La opción está fuera de vista o cubierta. No se hizo clic.');
+    const clickable = reachable(target) ? target : alternate && reachable(alternate) ? alternate : undefined;
+    if (!clickable) throw Error('La opción está fuera de vista o cubierta. No se hizo clic.');
     if (nativeDropdown(target) && node.localName === 'option') {
       target.selectedIndex = (node as HTMLOptionElement).index;
       target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
@@ -313,7 +337,7 @@ export async function markAleksChoice(
         throw Error('ALEKS modificó la opción elegida en el menú. No se entregó la selección.');
       }
       target.dispatchEvent(new Event('change', { bubbles: true }));
-    } else target.click();
+    } else clickable.click();
     const deadline = performance.now() + 500;
     for (;;) {
       const options = confirmNodes().options;

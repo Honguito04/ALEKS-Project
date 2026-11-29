@@ -6,11 +6,12 @@ import { createHash } from 'node:crypto';
 
 const account=`bridge-${crypto.randomUUID()}@example.com`;
 const exactAccount=`bridge-exact-${crypto.randomUUID()}@example.com`;
+const decimalAccount=`bridge-decimal-${crypto.randomUUID()}@example.com`;
 const password='Prueba-bridge-segura-42';
 test.beforeAll(async({request})=>{
   // Distinct journeys use separate users; do not exhaust the real per-user
   // login throttle while testing the bridge instead of authentication.
-  for(const email of [account,exactAccount]){
+  for(const email of [account,exactAccount,decimalAccount]){
   const session=await request.get('/web-api/session').then(r=>r.json());
   const registered=await request.post('/web-api/register',{data:{email,password},
     headers:{Origin:'http://127.0.0.1:8000','X-CSRF-Token':session.csrf_token}});
@@ -81,7 +82,7 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
     }}}});
   },{version:options.version??WRITER_VERSION,legacy:options.legacy??false,fields:options.fields??1,decimal:options.decimal??false,events:options.events??false,blocked:options.blocked??false,graph:options.graph??false,graphUnverified:options.graphUnverified??false,graphStatement,choice:options.choice??''});
   await page.goto('/app/');
-  await page.getByLabel('Correo electrónico').fill(options.graph || options.events || options.choice ? exactAccount : account);
+  await page.getByLabel('Correo electrónico').fill(options.graph || options.events || options.choice ? exactAccount : options.decimal ? decimalAccount : account);
   await page.getByLabel('Contraseña',{exact:true}).fill(password);
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
   await expect(page.getByRole('button',{name:'Cerrar sesión'})).toBeVisible();

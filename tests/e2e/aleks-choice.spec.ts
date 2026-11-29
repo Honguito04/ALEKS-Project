@@ -114,6 +114,54 @@ test('una casilla transparente se activa por su etiqueta visible vinculada', asy
   await expect(page.locator('#choice-second')).toBeChecked();
 });
 
+for (const scenario of [
+  { name: 'una etiqueta vinculada a una casilla que ignora el puntero', label: true, overlay: false },
+  { name: 'un borde expuesto de una casilla con el centro cubierto', label: false, overlay: false },
+  { name: 'una capa ajena que cubre la casilla y su etiqueta', label: true, overlay: true },
+]) {
+  test(`comprueba la superficie de clic con ${scenario.name}`, async ({ page }) => {
+    await exercise(page, `
+      <style>
+        .choice-square { position:relative; width:40px; height:40px }
+        .choice-square input { margin:0; width:100%; height:100%; display:block }
+        .choice-cover { position:absolute; inset:15px; z-index:1; background:#777 }
+        .whole-cover { position:fixed; inset:0; z-index:2; background:transparent }
+      </style>
+      <table><tbody>
+        <tr><td><div class="choice-square"><input id="hit-first" type="checkbox" ${scenario.label ? 'style="pointer-events:none"' : ''}>
+          <span class="choice-cover" aria-hidden="true"></span></div></td>
+          <td>${scenario.label ? '<label for="hit-first">Primera opción</label>' : 'Primera opción'}</td></tr>
+        <tr><td><input id="hit-second" type="checkbox"></td><td>Segunda opción</td></tr>
+      </tbody></table>
+      ${scenario.overlay ? '<div class="whole-cover" aria-hidden="true"></div>' : ''}`);
+    const result = await page.evaluate(async () => {
+      const { inspectAleksChoice, markAleksChoice, readAleksPrompt } = window.choiceTest;
+      const observed = inspectAleksChoice(document)!;
+      const prompt = await readAleksPrompt(document);
+      const inputs = [...document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+      const first = inputs[0].getBoundingClientRect();
+      const centerHit = document.elementFromPoint(first.x + first.width / 2, first.y + first.height / 2);
+      let firstClicks = 0;
+      let otherClicks = 0;
+      inputs[0].addEventListener('click', () => firstClicks++);
+      for (const candidate of [inputs[1], ...document.querySelectorAll('.choice-cover,.whole-cover,button')]) {
+        candidate.addEventListener('click', () => otherClicks++);
+      }
+      let failure = '';
+      try {
+        const confirm = await markAleksChoice(document, prompt.fingerprint!, observed.choice,
+          ['option_1'], new AbortController().signal);
+        confirm();
+      } catch (error) { failure = (error as Error).message; }
+      return { centerCovered: centerHit !== inputs[0], checked: inputs.map(input => input.checked), firstClicks, otherClicks, failure };
+    });
+    expect(result).toEqual({
+      centerCovered: true, checked: [!scenario.overlay, false, false], firstClicks: scenario.overlay ? 0 : 1, otherClicks: 0,
+      failure: scenario.overlay ? expect.stringMatching(/fuera de vista|cubierta/u) : '',
+    });
+  });
+}
+
 test('espera la confirmación ARIA y no emite otro clic si ALEKS marca una opción distinta', async ({ page }) => {
   await exercise(page, customChoices);
   const result = await page.evaluate(async () => {

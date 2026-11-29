@@ -155,11 +155,12 @@ const choicesHTML=`<!doctype html><meta charset="utf-8">
   </button>
 </main>`;
 
-for (const fault of ['none','stop','change-selection','permission'] as const) {
+for (const fault of ['none','decorated','stop','change-selection','permission'] as const) {
   test(`selección múltiple con autorización y lectura antes de Verificar (${fault})`,async({page})=>{
     await openContent(page,choicesHTML);
     const result=await page.evaluate(async fault=>{
       const options=[...document.querySelectorAll<HTMLInputElement>('input[type=checkbox]')];
+      if(fault==='decorated')options[0].style.pointerEvents='none';
       const submit=document.querySelector<HTMLButtonElement>('.checkAnswer')!;
       const authorizations:unknown[]=[];
       let submits=0,nexts=0;
@@ -197,7 +198,7 @@ for (const fault of ['none','stop','change-selection','permission'] as const) {
       const command={runId:'choice-run',choiceWriteId:'choice-write',fingerprint:first.data.fingerprint,keys:['option_1','option_3']};
       const accepted=await window.contentRPC('automationSubmitChoice',command);
       const repeated=await window.contentRPC('automationSubmitChoice',command);
-      if(fault!=='none')return {accepted,repeated,submits,authorizations};
+      if(fault!=='none' && fault!=='decorated')return {accepted,repeated,submits,authorizations};
       const advanced=await window.contentRPC('automationNext',{runId:'choice-run'});
       const fresh=await window.contentRPC('assistContext');
       return {accepted,repeated,advanced,submits,nexts,selectedAtSubmit,authorizations,
@@ -205,7 +206,7 @@ for (const fault of ['none','stop','change-selection','permission'] as const) {
     },fault);
     expect(result.authorizations).toEqual([0,1,2].map(step=>({scope:'content',type:'choiceCheck',writeId:'choice-write',step})));
     expect(result.repeated).toMatchObject({ok:false});
-    if(fault==='none') {
+    if(fault==='none' || fault==='decorated') {
       expect(result).toMatchObject({accepted:{ok:true,data:{status:'accepted'}},advanced:{ok:true},
         submits:1,nexts:1,selectedAtSubmit:[true,false,true],option:'Un cuadrilátero tiene cuatro lados.',fingerprintChanged:true});
     } else {
