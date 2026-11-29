@@ -2,7 +2,7 @@ import { disabled, visible } from './aleks-dom';
 import { currentAleksPromptGuard, parsePromptMath, promptMathText, readAleksPrompt } from './aleks-prompt';
 import { assistChoiceSchema, type AssistChoice } from './shared';
 
-const controlSelector = 'input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"]';
+const controlSelector = 'input[type="checkbox"],input[type="radio"],[role="checkbox"],[role="radio"],select';
 const groupSelector = 'fieldset,[role="group"],[role="radiogroup"],table,ul,ol';
 const outsideActivity = 'nav,header,footer,aside,dialog,[role="dialog"],[role="navigation"],[inert],[aria-hidden="true"],#result_feedback_alert';
 const instructions = /^(?:[¿¡]\s*)?(?:marc(?:a|ar|e)|seleccion(?:a|ar|e)|el(?:ige|egir|ija)|escog(?:e|er|a)|check|select|choose)\b/iu;
@@ -52,7 +52,7 @@ function labelText(root: HTMLElement, limit = 600): string | undefined {
       return;
     }
     if (element.matches('img,svg,canvas,iframe,object,embed')) throw Error();
-    if (element.matches('input,[role="checkbox"],[role="radio"]') && element !== root) return;
+    if (element.matches('input,select,[role="checkbox"],[role="radio"]') && element !== root) return;
     if (element.localName === 'br') chunks.push(' ');
     element.childNodes.forEach(visit);
   }
@@ -68,8 +68,12 @@ function native(element: HTMLElement): element is HTMLInputElement {
     ((element as HTMLInputElement).type === 'checkbox' || (element as HTMLInputElement).type === 'radio');
 }
 
+function nativeDropdown(element: HTMLElement): element is HTMLSelectElement {
+  return element.localName === 'select';
+}
+
 function associatedLabels(element: HTMLElement): HTMLLabelElement[] {
-  return native(element) ? [...(element.labels || [])].filter(label =>
+  return native(element) || nativeDropdown(element) ? [...(element.labels || [])].filter(label =>
     label.control === element && visible(label) && !label.closest(outsideActivity) &&
     (!label.hasAttribute('for') || (element.id &&
       element.ownerDocument.querySelectorAll('#' + CSS.escape(element.id)).length === 1))
@@ -115,7 +119,7 @@ function scan(document: Document): { diagnostic: Diagnostic; observed?: ChoiceGr
   const statement = prompts.length === 1 ? labelText(prompt, 8000) ?? '' : '';
   const intent = instructions.test(statement);
   const finish = (status: Diagnostic['status'], reason: string, nodes: HTMLElement[] = []) => {
-    const nativeCount = nodes.filter(native).length;
+    const nativeCount = nodes.filter(node => native(node) || nativeDropdown(node)).length;
     return { diagnostic: { status, intent, candidateCount: nodes.length, nativeCount,
       ariaCount: nodes.length - nativeCount, reason } };
   };
@@ -133,6 +137,44 @@ function scan(document: Document): { diagnostic: Diagnostic; observed?: ChoiceGr
       continue;
     }
     const unavailable = (reason: string) => finish('unsupported', reason, candidates);
+    const observe = (mode: AssistChoice['mode'], descriptors: AssistChoice['options'], options: Option[], group: HTMLElement, values?: string[]) => {
+      const parsed = assistChoiceSchema.safeParse({ mode, options: descriptors });
+      if (!parsed.success) return unavailable('Las etiquetas de las opciones son ambiguas o exceden el límite de lectura.');
+      const enabled = options.every(option => !option.disabled);
+      const empty = options.every(option => !option.selected);
+      const reason = !enabled ? 'Hay opciones deshabilitadas.' : !empty ? 'Ya hay opciones seleccionadas.' : 'Las opciones forman un grupo reconocible.';
+      return { ...finish('observed', reason, candidates), observed: { choice: parsed.data, enabled, empty,
+        signature: JSON.stringify(values ? [parsed.data, values] : parsed.data), options, prompt, group } };
+    };
+    const dropdowns = candidates.filter(nativeDropdown);
+    if (dropdowns.length) {
+      if (candidates.length !== 1) return unavailable('El ejercicio muestra varios menús o combina un menú con otros controles de selección.');
+      const [menu] = dropdowns;
+      const group = menu.closest<HTMLElement>(groupSelector);
+      const associated = [menu, group].some(node => node?.getAttribute('aria-labelledby')?.trim() === prompt.id);
+      const labels = associatedLabels(menu);
+      const scopedLabel = labels.length === 1 && scope.contains(labels[0]) && Boolean(labelText(labels[0]));
+      if (!associated && (scope === document.body || !scopedLabel || (!intent && !choiceQuestion.test(statement)))) {
+        return unavailable('No se pudo asociar el menú desplegable al enunciado.');
+      }
+      const role = menu.getAttribute('role');
+      if (!visible(menu) || menu.multiple || menu.size > 1 || (role !== null && role !== 'combobox') ||
+          [...menu.children].some(child => child.localName !== 'option')) {
+        return unavailable('Solo se admiten menús desplegables nativos con una selección y opciones de texto directas.');
+      }
+      const allOptions = [...menu.options];
+      const options = allOptions[0]?.value === '' ? allOptions.slice(1) : allOptions;
+      if (options.length < 2 || options.length > 12) return unavailable('El menú debe contener de dos a doce opciones.');
+      if (allOptions.some(option => option.childElementCount || option.value.length > 512) ||
+          options.some(option => !option.value || option.hidden || option.getAttribute('aria-hidden') === 'true' ||
+          !visibleOption(option)) || new Set(options.map(option => option.value)).size !== options.length) {
+        return unavailable('El menú contiene opciones ocultas, vacías o con valores que no se pueden comprobar.');
+      }
+      return observe('single', options.map((option, index) => ({ key: `option_${index + 1}`, label: normalize(option.label) })),
+        options.map(option => ({ node: option, target: menu, selected: option.selected,
+          disabled: disabled(menu) || disabled(option) || Boolean(menu.closest('fieldset:disabled')) })),
+        menu, allOptions.map(option => option.value));
+    }
     if (candidates.length < 2 || candidates.length > 12) return unavailable('El ejercicio requiere un grupo único de dos a doce opciones.');
     const group = commonContainer(candidates, scope);
     if (!group || group.contains(prompt) || !scope.contains(group)) return unavailable('Las opciones visibles no forman un solo grupo asociado al enunciado.');
@@ -187,13 +229,7 @@ function scan(document: Document): { diagnostic: Diagnostic; observed?: ChoiceGr
       descriptors.push({ key: `option_${index + 1}`, label });
       options.push({ node, target, selected, disabled: disabled(node) || disabled(target) || Boolean(node.closest('fieldset:disabled')) });
     }
-    const parsed = assistChoiceSchema.safeParse({ mode: kind, options: descriptors });
-    if (!parsed.success) return unavailable('Las etiquetas de las opciones son ambiguas o exceden el límite de lectura.');
-    const enabled = options.every(option => !option.disabled);
-    const empty = options.every(option => !option.selected);
-    const reason = !enabled ? 'Hay opciones deshabilitadas.' : !empty ? 'Ya hay opciones seleccionadas.' : 'Las opciones forman un grupo reconocible.';
-    return { ...finish('observed', reason, candidates), observed: { choice: parsed.data, enabled, empty,
-      signature: JSON.stringify(parsed.data), options, prompt, group } };
+    return observe(kind, descriptors, options, group);
   }
   return finish('missing', 'No se encontraron casillas o botones de selección reconocibles junto al enunciado.');
 }
@@ -215,6 +251,12 @@ function reachable(target: HTMLElement) {
     (target.localName === 'label' && (target as HTMLLabelElement).control === interactive)));
 }
 
+// Las opciones de un menú cerrado carecen de una caja propia en el DOM.
+function visibleOption(option: HTMLOptionElement) {
+  const style = option.ownerDocument.defaultView?.getComputedStyle(option);
+  return style?.display !== 'none' && style?.visibility !== 'hidden' && style?.visibility !== 'collapse';
+}
+
 export async function markAleksChoice(
   document: Document,
   promptFingerprint: string,
@@ -228,7 +270,7 @@ export async function markAleksChoice(
   const before = inspectAleksChoice(document);
   const parsedChoice = assistChoiceSchema.safeParse(choice);
   if (prompt.fingerprint !== promptFingerprint || !parsedChoice.success ||
-      !before?.empty || !before.enabled || before.signature !== JSON.stringify(parsedChoice.data)) {
+      !before?.empty || !before.enabled || JSON.stringify(before.choice) !== JSON.stringify(parsedChoice.data)) {
     throw Error('Cambiaron las opciones del ejercicio o ya hay una selección. Lee de nuevo la actividad.');
   }
   const selected = new Set(keys);
@@ -258,12 +300,20 @@ export async function markAleksChoice(
   for (const [index, option] of choice.options.entries()) {
     if (!selected.has(option.key)) continue;
     confirmSelection();
-    const target = before.options[index].target;
+    const { target, node } = before.options[index];
     target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
     await authorize?.();
     confirmSelection();
     if (!reachable(target)) throw Error('La opción está fuera de vista o cubierta. No se hizo clic.');
-    target.click();
+    if (nativeDropdown(target) && node.localName === 'option') {
+      target.selectedIndex = (node as HTMLOptionElement).index;
+      target.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+      const current = confirmNodes();
+      if (current.options.some((value, other) => value.selected !== (other === index))) {
+        throw Error('ALEKS modificó la opción elegida en el menú. No se entregó la selección.');
+      }
+      target.dispatchEvent(new Event('change', { bubbles: true }));
+    } else target.click();
     const deadline = performance.now() + 500;
     for (;;) {
       const options = confirmNodes().options;

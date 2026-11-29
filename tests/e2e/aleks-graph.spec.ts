@@ -21,6 +21,14 @@ test.beforeEach(async({page})=>{
 });
 
 const points=[[-5,1],[-7,5],[-6,2],[-4,2],[-3,5]];
+test('una parábola en forma desarrollada conserva el mismo editor y la lectura del trazo',async({page})=>{
+  await page.locator('#algoPrompt [mathml]').evaluate(node=>node.setAttribute('mathml',
+    '<math><mi>y</mi><mo>=</mo><msup><mi>x</mi><mn>2</mn></msup><mo>+</mo><mn>10</mn><mi>x</mi><mo>+</mo><mn>26</mn></math>'));
+  const result=await page.evaluate(curve=>window.runParabolaPlot(curve),curve);
+  expect(result).toMatchObject({before:true,after:false,success:true,error:'',
+    trace:{attach:1,detach:1,pencil:1,curve:1,verify:0,points}});
+});
+
 test('usa clics confiables para marcar los cinco puntos y comprueba la curva aportada',async({page})=>{
   await expect(page.getByRole('button',{name:'Graph-a-function'})).toBeDisabled();
   await page.locator('.figed_root').evaluate(root=>{

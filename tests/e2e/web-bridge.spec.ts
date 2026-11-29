@@ -122,6 +122,49 @@ for(const scenario of formatScenarios)test(`puente de producción: ${scenario.na
   expect(await metrics(page)).toMatchObject({submits:1,nexts:0,creates:1,writes:scenario.answers.length,unitClicks:scenario.clicks,submittedValues:[scenario.shown]});
 });
 
+for(const scenario of ['correct','correct-limit','changed-header','merged-cell','mixed-controls'] as const) {
+  test(`puente de producción: tabla de recuadros (${scenario})`,async({page})=>{
+    await openBridge(page);
+    const count=scenario==='correct-limit'?12:3;
+    const fields=Array.from({length:count},(_,index)=>({field_key:`field_${index+1}`,value:String((index+1)*7),unit:''}));
+    await page.evaluate(({scenario,fields})=>{
+      window.webBridgeTest.configureAnswers([...fields].reverse());
+      const prompt=document.querySelector('#algoPrompt')!;
+      prompt.textContent='Completa la tabla de proporcionalidad. El precio de una entrada es 7.';
+      const roots=[...document.querySelectorAll<HTMLElement>('.ansed_root')];
+      const table=document.createElement('table');
+      const rows=fields.map((_,index)=>`<tr><td>${index+1}</td><td></td></tr>`).join('');
+      table.innerHTML=`<caption>Entradas y precio</caption><thead><tr><th>Entradas</th><th>Precio</th></tr></thead><tbody>${rows}</tbody>`;
+      prompt.after(table);
+      roots.forEach((root,index)=>table.tBodies[0].rows[index].cells[1].append(root));
+      const header=table.tHead!.rows[0].cells[1];
+      if(scenario==='changed-header')roots[2].querySelector('input')!.addEventListener('input',()=>{header.textContent='Otro dato';});
+      if(scenario==='merged-cell')header.colSpan=2;
+      if(scenario==='mixed-controls')table.insertAdjacentHTML('afterend','<fieldset aria-labelledby="algoPrompt"><label><input type="checkbox">Opción A</label><label><input type="checkbox">Opción B</label></fieldset>');
+    },{scenario,fields});
+    const read=await command(page,'read');expect(read.ok).toBe(true);
+    const observed=read.value.context;
+    expect(observed.fields.map((field:{key:string})=>field.key)).toEqual(fields.map(field=>field.field_key));
+    const run={fingerprint:observed.fingerprint,limits:{...limits,maxExercises:1},nativeKeyboard:true};
+    if(scenario==='merged-cell' || scenario==='mixed-controls') {
+      expect(observed.can_fill_integer).toBe(false);
+      expect(observed.fill_blockers).toContain(scenario==='merged-cell'?'multiple_editors':'mixed_response_controls');
+      expect((await command(page,'start',run)).ok).toBe(false);
+      expect(await metrics(page)).toMatchObject({creates:0,submits:0,writes:0});
+      return;
+    }
+    const completes=scenario==='correct' || scenario==='correct-limit';
+    expect(observed.can_fill_integer).toBe(true);
+    expect(observed.statement).toContain('["Entradas","Precio"]');
+    expect(observed.statement).toContain(`["${count}","[Recuadro ${count}]"]`);
+    expect((await command(page,'start',run)).ok).toBe(true);
+    await expect.poll(async()=>(await command(page,'status')).value.automation?.phase,{timeout:10000}).toBe(
+      completes?'COMPLETADO':'DETENIDO');
+    expect(await metrics(page)).toMatchObject(completes
+      ? {submits:1,writes:count,submittedValues:[fields.map(field=>field.value)]} : {submits:0,writes:count});
+  });
+}
+
 for(const fault of ['number','unit','first-unit'] as const)test(`puente de producción no entrega con cambio de ${fault}`,async({page})=>{
   await openBridge(page);
   const answers=fault==='first-unit'?[{field_key:'field_1',value:'12',unit:'cm'},{field_key:'field_2',value:'169,56',unit:'cm²'}]:[{field_key:'answer',value:'169,56',unit:'cm²'}];

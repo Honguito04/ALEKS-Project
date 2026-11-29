@@ -1,5 +1,5 @@
 import { WRITER_VERSION } from './writer-version';
-import { BACKEND, ALEKS_ORIGINS, allowedTab, simulatorURL, exerciseSchema, limitsSchema, runSchema, solutionSchema, assistContextSchema,assistResultSchema,assistChoiceKeysSchema,type AssistView,type Run } from './shared';
+import { BACKEND, ALEKS_ORIGINS, MAX_ASSIST_FIELDS, allowedTab, simulatorURL, exerciseSchema, limitsSchema, runSchema, solutionSchema, assistContextSchema,assistResultSchema,assistChoiceKeysSchema,type AssistView,type Run } from './shared';
 import { typeNativeAnswer,withNativePlot,type NativePlotClick } from './native-keyboard';
 import { parabolaPointsSchema } from './parabola-answer';
 import { parseSupportedAnswer } from './answer-format';
@@ -76,12 +76,18 @@ async function deliverAnswer(id:number,type:string,data:Record<string,unknown>,c
   const epoch=nativeEpoch,tabEpoch=nativeTabEpoch.get(id)||0;
   const allowed=()=>current() && nativeTabs.has(id) && epoch===nativeEpoch && tabEpoch===(nativeTabEpoch.get(id)||0);
   const t=await tab(id);
-  const values=Array.isArray(data.value)?(data.value.length===1?['answer']:['field_1','field_2']).map(key=>(data.value as {field_key:string;value:string}[]).find(answer=>answer.field_key===key)?.value):[data.value];
-  if(!ALEKS_ORIGINS.includes(new URL(t.url).origin) || values.some(value=>typeof value!=='string' || !parseSupportedAnswer(value)))throw Error('Respuesta no admitida por el teclado de Chrome.');
+  const payload=data.value;
+  if(Array.isArray(payload) && (!payload.length || payload.length>MAX_ASSIST_FIELDS))throw Error('Cantidad de recuadros no admitida por el teclado de Chrome.');
+  const values=Array.isArray(payload) ? Array.from({length:payload.length},(_,i)=>{
+    const key=payload.length===1?'answer':`field_${i+1}`;
+    return payload.find(answer=>answer?.field_key===key)?.value as unknown;
+  }) : [payload];
+  const parsed=values.map(value=>typeof value==='string'?parseSupportedAnswer(value):undefined);
+  if(!ALEKS_ORIGINS.includes(new URL(t.url).origin) || parsed.some(value=>!value))throw Error('Respuesta no admitida por el teclado de Chrome.');
   if(!allowed() || nativeWrites.has(id) || nativePlots.has(id) || choiceWrites.has(id))throw Error('Ya hay otra escritura o el recorrido se detuvo.');
   if(!await chrome.permissions.contains({permissions:['debugger']}))throw Error('Recarga la extensión actualizada y concede el permiso de depuración de Chrome.');
   if(!allowed())throw Error('Escritura cancelada.');
-  const write:NativeWrite={id:crypto.randomUUID(),url:t.url,values:values as string[],index:0,used:false,abort:new AbortController(),current:allowed};
+  const write:NativeWrite={id:crypto.randomUUID(),url:t.url,values:parsed.map(value=>value!.value),index:0,used:false,abort:new AbortController(),current:allowed};
   nativeWrites.set(id,write);
   try{return await send(id,type,{...data,nativeWriteId:write.id},()=>allowed() && !write.abort.signal.aborted);}
   finally {write.abort.abort();if(nativeWrites.get(id)===write)nativeWrites.delete(id);}
@@ -395,7 +401,7 @@ async function handleUI(m:Record<string,unknown>,automated=false,isCurrent=()=>t
         // Peticiones cortas: MV3 puede terminar un worker cuyo fetch no recibe
         // respuesta durante 30 s. No mantenemos un fetch abierto a la inferencia.
         // Los motivos de escritura son diagnóstico local, no datos del modelo.
-        const {fill_blockers,can_fill_fraction,can_draw_parabola,fixed_unit,...modelContext}=context;
+        const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,response_controls,fixed_unit,...modelContext}=context;
         if(!isCurrent() || assistJobs.get(t.id)!==job)throw Error('Consulta cancelada.');
         const started=await api('/assist/jobs','POST',{context:modelContext,...(image?{image}:{})},true);
         if(typeof started?.id!=='string' || !/^[a-f0-9-]{36}$/.test(started.id))throw Error('Identificador de consulta inválido.');

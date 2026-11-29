@@ -181,3 +181,77 @@ test('rechaza grupos ambiguos, estados mixtos y opciones preseleccionadas', asyn
   expect(result).toMatchObject({ ambiguous: { status: 'unsupported', candidateCount: 4 },
     mixed: { status: 'unsupported', candidateCount: 2 }, occupied: expect.stringContaining('ya hay una selección'), selected: 1 });
 });
+
+const dropdown = `<select aria-labelledby="algoPrompt" required>
+  <option value="" disabled selected>Elige una opción</option>
+  <option value="internal-a">Primera opción</option>
+  <option value="internal-b">Segunda opción</option>
+</select>`;
+
+test('lee un menú nativo vacío y confirma la opción elegida sin exponer sus valores internos', async ({ page }) => {
+  await exercise(page, dropdown);
+  const result = await page.evaluate(async () => {
+    const { inspectAleksChoice, markAleksChoice, readAleksPrompt } = window.choiceTest;
+    const observed = inspectAleksChoice(document)!;
+    const menu = document.querySelector('select')!;
+    const events: string[] = [];
+    menu.addEventListener('input', () => events.push('input'));
+    menu.addEventListener('change', () => events.push('change'));
+    const prompt = await readAleksPrompt(document);
+    const confirm = await markAleksChoice(document, prompt.fingerprint!, observed.choice, ['option_2'],
+      new AbortController().signal, async () => { events.push('autorizado'); });
+    confirm();
+    const value = menu.value;
+    menu.value = 'internal-a';
+    let changed = '';
+    try { confirm(); } catch (error) { changed = (error as Error).message; }
+    return { empty: observed.empty, choice: observed.choice, events, value, changed };
+  });
+  expect(result).toEqual({ empty: true, choice: { mode: 'single', options: [
+    { key: 'option_1', label: 'Primera opción' }, { key: 'option_2', label: 'Segunda opción' },
+  ] }, events: ['autorizado', 'input', 'change'], value: 'internal-b', changed: expect.stringContaining('opciones esperadas') });
+});
+
+test('rechaza menús múltiples, opciones ocultas y selecciones ya ocupadas', async ({ page }) => {
+  await exercise(page, dropdown);
+  const result = await page.evaluate(async () => {
+    const { inspectAleksChoice, aleksChoiceDiagnostics, markAleksChoice, readAleksPrompt } = window.choiceTest;
+    const menu = document.querySelector('select')!;
+    menu.multiple = true;
+    const multiple = aleksChoiceDiagnostics(document).status;
+    menu.multiple = false;
+    const secondMenu = menu.cloneNode(true) as HTMLSelectElement;
+    menu.after(secondMenu);
+    const ambiguous = aleksChoiceDiagnostics(document).status;
+    secondMenu.remove();
+    menu.options[1].hidden = true;
+    const hidden = aleksChoiceDiagnostics(document).status;
+    menu.options[1].hidden = false;
+    menu.selectedIndex = 1;
+    const observed = inspectAleksChoice(document)!;
+    const prompt = await readAleksPrompt(document);
+    let failure = '';
+    try { await markAleksChoice(document, prompt.fingerprint!, observed.choice, ['option_2'], new AbortController().signal); }
+    catch (error) { failure = (error as Error).message; }
+    return { multiple, ambiguous, hidden, selected: menu.selectedIndex, failure };
+  });
+  expect(result).toEqual({ multiple: 'unsupported', ambiguous: 'unsupported', hidden: 'unsupported', selected: 1,
+    failure: expect.stringContaining('ya hay una selección') });
+});
+
+test('revalida los valores internos del menú tras el permiso y antes de seleccionar', async ({ page }) => {
+  await exercise(page, dropdown);
+  const result = await page.evaluate(async () => {
+    const { inspectAleksChoice, markAleksChoice, readAleksPrompt } = window.choiceTest;
+    const menu = document.querySelector('select')!;
+    const observed = inspectAleksChoice(document)!;
+    const prompt = await readAleksPrompt(document);
+    let failure = '';
+    try {
+      await markAleksChoice(document, prompt.fingerprint!, observed.choice, ['option_2'], new AbortController().signal,
+        async () => { menu.options[2].value = 'changed'; });
+    } catch (error) { failure = (error as Error).message; }
+    return { selected: menu.selectedIndex, failure };
+  });
+  expect(result).toEqual({ selected: 0, failure: expect.stringContaining('Cambiaron el ejercicio o sus opciones') });
+});

@@ -4,6 +4,7 @@ export const BACKEND = 'http://127.0.0.1:8000';
 export const ALEKS = 'https://latam.aleks.com';
 export const ALEKS_ACTIVITY = 'https://latam-awu.aleks.com';
 export const ALEKS_ORIGINS:string[] = [ALEKS,ALEKS_ACTIVITY];
+export const MAX_ASSIST_FIELDS=12;
 export const mathSchema = z.object({
   family:z.enum(['arithmetic','percentage','proportion','linear','quadratic','single_choice','cylinder_volume']),
   expression:z.string().max(240).nullable().optional(), lhs:z.string().max(240).nullable().optional(), rhs:z.string().max(240).nullable().optional(),
@@ -53,7 +54,7 @@ export interface SingleEditorObservation {
 }
 export const fillBlockerSchema=z.enum(['unreadable_prompt','editor_missing','field_count_mismatch','multiple_editors','editor_structure','editor_disabled',
   'editor_not_empty','unsupported_readback','result_present','diagram_required','graph_editor','image_based_proposal','answer_format','no_answer','fraction_control',
-  'choice_unrecognized','choice_not_empty','choice_disabled','choice_answer','unknown']);
+  'choice_unrecognized','choice_not_empty','choice_disabled','choice_answer','mixed_response_controls','unknown']);
 export type FillBlocker=z.infer<typeof fillBlockerSchema>;
 export const assistChoiceKeySchema=z.string().regex(/^option_(?:[1-9]|1[0-2])$/u);
 export const assistChoiceKeysSchema=z.array(assistChoiceKeySchema).min(1).max(12)
@@ -69,11 +70,17 @@ const choiceDiagnosticSchema=z.object({
   candidateCount:z.number().int().nonnegative(),nativeCount:z.number().int().nonnegative(),
   ariaCount:z.number().int().nonnegative(),reason:z.string().max(300)
 }).strict();
+export const responseControlKindSchema=z.enum([
+  'text_fields','selection','menus','tables','graphics','sliders','draggable','frames'
+]);
+const responseControlsSchema=z.partialRecord(responseControlKindSchema,z.number().int().min(1).max(50));
+export type ResponseControls=z.infer<typeof responseControlsSchema>;
 export const assistContextSchema=z.object({
   fingerprint:z.string().regex(/^[a-f0-9]{64}$/),statement:z.string().min(1).max(8000),
-  fields:z.array(z.object({key:z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),label:z.string().min(1).max(200)}).strict()).min(1).max(12),
+  fields:z.array(z.object({key:z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),label:z.string().min(1).max(200)}).strict()).min(1).max(MAX_ASSIST_FIELDS),
   diagram_required:z.boolean(),can_fill_integer:z.boolean(),can_fill_fraction:z.boolean().optional(),can_draw_parabola:z.boolean().optional(),
   choice:assistChoiceSchema.optional(),can_select_options:z.boolean().optional(),choice_diagnostic:choiceDiagnosticSchema.optional(),
+  response_controls:responseControlsSchema.optional(),
   fixed_unit:z.enum(fixedUnits).optional(),fill_blockers:z.array(fillBlockerSchema).max(fillBlockerSchema.options.length).default([])
 }).strict().refine(context=>context.choice
   ? context.fields.length===1 && context.fields[0].key==='answer' && !context.can_fill_integer && !context.can_fill_fraction && !context.can_draw_parabola
@@ -82,7 +89,7 @@ export type AssistContext=z.infer<typeof assistContextSchema>;
 export const assistResultSchema=z.object({
   fingerprint:z.string().regex(/^[a-f0-9]{64}$/),model:z.string().max(200),provider:z.enum(['ollama','gemini','deterministic']),provider_calls:z.number().int().min(0).max(2),verified:z.boolean(),
   verification:z.enum(['none','ordered_prizes','independent_boxes','independent_spins','two_dice_events','parabola_points']).default('none'),
-  proposal:z.object({status:z.enum(['proposed','needs_context','unable_to_solve']),answers:z.array(z.object({field_key:z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),value:z.string().min(1).max(500),unit:z.string().max(40)}).strict()).max(12),
+  proposal:z.object({status:z.enum(['proposed','needs_context','unable_to_solve']),answers:z.array(z.object({field_key:z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),value:z.string().min(1).max(500),unit:z.string().max(40)}).strict()).max(MAX_ASSIST_FIELDS),
     explanation:z.string().min(1).max(4000),missing_information:z.array(z.string().trim().min(1).max(300)).max(10)}).strict()
 }).strict().superRefine((result,ctx)=>{
   const exact=result.provider==='deterministic';

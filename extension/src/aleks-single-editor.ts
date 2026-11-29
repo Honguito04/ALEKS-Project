@@ -78,7 +78,7 @@ function readNumber(root:HTMLElement,tree:HTMLElement):SingleEditorObservation['
 
 function readNumericNodes(nodes:HTMLElement[],root:HTMLElement):SingleEditorObservation['readback'] {
   if(!nodes.length)return {status:'empty',reason:'Recuadro vacío.'};
-  if(nodes.some(node=>!/^([0-9.,]{1,25})$/u.test(node.textContent?.trim() || '')))return unsupported('La respuesta no tiene el formato de entero o fracción simple admitido para esta lectura.');
+  if(nodes.some(node=>!/^[0-9.,−-]{1,26}$/u.test(node.textContent?.trim() || '')))return unsupported('La respuesta no tiene el formato numérico admitido para esta lectura.');
   const bounds=root.getBoundingClientRect(),rects=nodes.map(node=>node.getBoundingClientRect());
   if(rects.some(rect=>rect.width<=0 || rect.height<=0 || rect.left<bounds.left-1 || rect.right>bounds.right+1 || rect.top<bounds.top-1 || rect.bottom>bounds.bottom+1))return unsupported('Los dígitos no están completamente dentro del recuadro visible.');
   const rows:{nodes:HTMLElement[];rects:DOMRect[]}[]=[];
@@ -87,27 +87,39 @@ function readNumericNodes(nodes:HTMLElement[],root:HTMLElement):SingleEditorObse
     if(!row){row={nodes:[],rects:[]};rows.push(row);}
     row.nodes.push(nodes[index]);row.rects.push(rect);
   }
-  if(rows.length>2)return unsupported('La respuesta ocupa más de dos líneas.');
+  // Un signo delante de la fracción puede ocupar su propia fila visual.
+  const middle=rows[1];
+  const sign=rows.length===3 && middle.nodes.length===1 && /^[-−]$/u.test(middle.nodes[0].textContent?.trim() || '')
+    ? rows.splice(1,1)[0].rects[0] : undefined;
+  if(rows.length>2)return unsupported('La respuesta ocupa más líneas de las admitidas.');
   const values:string[]=[];
   for(const row of rows) {
     const first=row.rects[0],tolerance=Math.max(1,first.height*.1);
     if(row.rects.some((rect,i)=>Math.abs(rect.bottom-first.bottom)>tolerance ||
       (i>0 && (rect.left<row.rects[i-1].right-1 || rect.left-row.rects[i-1].right>first.height*.25))))return unsupported('Los dígitos no forman un número continuo.');
     const value=row.nodes.map(node=>node.textContent!.trim()).join('');
-    if(!parseSupportedAnswer(value) || value.includes('/'))return unsupported('El número excede el formato admitido.');
-    values.push(value);
+    const answer=parseSupportedAnswer(value);
+    if(!answer || answer.kind==='fraction')return unsupported('El número excede el formato admitido.');
+    values.push(answer.value);
   }
   if(rows.length===1) {
     // Preserve DOM order for the integer reader; reordered glyphs are ambiguous.
     if(rows[0].nodes.some((node,i)=>node!==nodes[i]))return unsupported('El orden de los dígitos no coincide con su representación.');
-    return {status:'readable',value:values[0],display:values[0],reason:'Entero leído del árbol visual. No confirma que sea la respuesta correcta ni una entrega aceptada.'};
+    return {status:'readable',value:values[0],display:values[0],reason:'Número leído del árbol visual. No confirma que sea la respuesta correcta ni una entrega aceptada.'};
   }
   const [n,d]=rows,top=n.rects[0],bottom=d.rects[0];
   const nCenter=(top.left+n.rects.at(-1)!.right)/2,dCenter=(bottom.left+d.rects.at(-1)!.right)/2;
   const gap=bottom.top-top.bottom;
   if(gap<2 || gap>Math.max(top.height,bottom.height)*1.5 || Math.abs(nCenter-dCenter)>Math.min(top.height,bottom.height)*.3 ||
     Math.abs(top.height-bottom.height)>Math.max(top.height,bottom.height)*.2)return unsupported('No se reconoce un numerador alineado encima de su denominador.');
-  const value=values.join('/');
+  if(sign) {
+    const edge=Math.min(top.left,bottom.left),midline=(top.bottom+bottom.top)/2;
+    if(sign.right>edge+1 || edge-sign.right>Math.max(top.height,bottom.height)*.5 ||
+      Math.abs((sign.top+sign.bottom)/2-midline)>Math.min(top.height,bottom.height)*.35) {
+      return unsupported('El signo menos no está alineado delante de la fracción.');
+    }
+  }
+  const value=(sign?'-':'')+values.join('/');
   if(parseSupportedAnswer(value)?.kind!=='fraction')return unsupported('La fracción debe tener denominador positivo y estar reducida.');
   return {status:'readable',value,display:value,reason:'Fracción leída de dos filas de glifos del editor. No confirma su aceptación por ALEKS.'};
 }

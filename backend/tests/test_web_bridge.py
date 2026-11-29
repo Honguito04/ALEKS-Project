@@ -159,6 +159,9 @@ def test_bridge_counts_each_dice_outcome_once_per_event(
 @pytest.mark.parametrize("formula,points", [
     ("(x + 5)^(2) + 1", "(-5, 1), (-7, 5), (-6, 2), (-4, 2), (-3, 5)"),
     ("−2 (( x − 3 ))^(2) + 4", "(3, 4), (1, -4), (2, 2), (4, 2), (5, -4)"),
+    ("( x )^(2) + 10 x + 26", "(-5, 1), (-7, 5), (-6, 2), (-4, 2), (-3, 5)"),
+    ("−2 × (x)^(2) + 12 ⋅ x − 14", "(3, 4), (1, -4), (2, 2), (4, 2), (5, -4)"),
+    ("2 × x^2 - 8 x", "(2, -8), (0, 0), (1, -6), (3, -6), (4, 0)"),
 ])
 def test_bridge_previews_parabola_points_without_image_or_provider(
     bridge_client, gemini_calls, monkeypatch, formula, points

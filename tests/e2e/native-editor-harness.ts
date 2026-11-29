@@ -29,7 +29,7 @@ const root=input.closest<HTMLElement>('.ansed_root')!,tree=root.querySelector<HT
 root.style.width='200px';tree.style.width='200px';
 const other=document.createElement('input');other.id='other-input';document.body.append(other);
 const glyph=(text:string,top:number)=>{
-  const span=document.createElement('span');span.className='AnsedObject';span.textContent=text;
+  const span=document.createElement('span');span.className='AnsedObject';span.textContent=text.replace(/^-/u,'−');
   span.style.cssText=`position:absolute;left:12px;top:${top}px;font:18px monospace;height:22px`;
   return span;
 };
@@ -46,7 +46,7 @@ function render() {
 }
 input.addEventListener('keydown',event=>{
   events.push({key:event.key,trusted:event.isTrusted});
-  if(!event.isTrusted || !/^[0-9/]$/.test(event.key))return;
+  if(!event.isTrusted || !/^[0-9/.,-]$/.test(event.key))return;
   event.preventDefault();buffer+=event.key;render();
   if(buffer.length===1) {
     if(mode==='focus-change')other.focus();

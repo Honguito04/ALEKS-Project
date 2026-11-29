@@ -207,7 +207,7 @@ export class WebBridge {
       if(captured.fingerprint!==context.fingerprint)throw Error('El ejercicio cambió durante la captura. No se consultó IA.');
       if(image.length>1_333_359)throw Error('La captura supera el tamaño admitido.');
     }
-    const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,fixed_unit,...modelContext}=context;
+    const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,response_controls,fixed_unit,...modelContext}=context;
     let remote:string|undefined,reported=0,started=false,settled=false;
     const account=(calls:unknown)=>{if(typeof calls==='number' && Number.isInteger(calls) && calls>reported && calls<=2){c.providerCalls+=calls-reported;reported=calls;this.progress(c);}};
     try {
@@ -390,7 +390,7 @@ export class WebBridge {
       if(c.tab)this.tabs.delete(c.tab.id);c.tab=t;c.context=undefined;c.proposal=undefined;c.run=undefined;this.tabs.set(t.id,c);
       await this.deps.attach(t.id);this.assert(c,epoch);return this.view(c);
     }
-    if(command.command==='read'){c.proposal=undefined;return {context:await this.read(c,epoch)};}
+    if(command.command==='read'){c.proposal=undefined;c.context=undefined;return {context:await this.read(c,epoch)};}
     if(command.command==='preview'){if(c.run?.view.active)throw Error('Detén el recorrido antes de consultar.');return {proposal:await this.solve(c,epoch,command.includeImage===true)};}
     if(command.command==='draw')return this.draw(c,command.proposalId,epoch);
     if(command.command==='start')return this.start(c,command,epoch);

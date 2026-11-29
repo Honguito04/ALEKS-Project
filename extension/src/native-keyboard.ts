@@ -45,13 +45,22 @@ async function withNativeInput<T>(tabId:number,deps:NativeSessionDependencies,de
   }
 }
 
+const numericPunctuation = {
+  '/': { code:'Slash', windowsVirtualKeyCode:191 },
+  ',': { code:'Comma', windowsVirtualKeyCode:188 },
+  '.': { code:'Period', windowsVirtualKeyCode:190 },
+  '-': { code:'Minus', windowsVirtualKeyCode:189 },
+};
+
 /** Teclea una respuesta numérica sin Enter y confirma la representación por DOM. */
 export async function typeNativeAnswer(tabId:number,value:string,deps:NativeKeyboardDependencies):Promise<void> {
-  if(value.length>25 || !parseSupportedAnswer(value))throw Error('Respuesta no admitida para el teclado de Chrome.');
+  const answer=parseSupportedAnswer(value);
+  if(!answer)throw Error('Respuesta no admitida para el teclado de Chrome.');
   await withNativeInput(tabId,deps,'teclado',async({target,current,checked})=>{
-    for(const character of value) {
+    for(const character of answer.value) {
       await checked();await deps.guard();current();
-      const key={key:character,code:character==='/'?'Slash':character===','?'Comma':character==='.'?'Period':`Digit${character}`,windowsVirtualKeyCode:character==='/'?191:character===','?188:character==='.'?190:character.charCodeAt(0)};
+      const key={key:character,...(numericPunctuation[character as keyof typeof numericPunctuation] ??
+        {code:`Digit${character}`,windowsVirtualKeyCode:character.charCodeAt(0)})};
       await checked();
       try {await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',{type:'keyDown',...key,text:character,unmodifiedText:character});}
       catch {throw Error('Chrome no pudo escribir el siguiente carácter. Revisa el recuadro; no se reintentará.');}

@@ -34,7 +34,8 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
       diagram_required:false,can_fill_integer:false,can_fill_fraction:false,can_draw_parabola:!blocked,fill_blockers:['graph_editor']
     } : {
       fingerprint:'a'.repeat(64), statement:'Hay 4 nadadores y dos premios por puestos distintos.',
-      fields:events?[{key:'field_1',label:'P(A): La suma es mayor que 9.'},{key:'field_2',label:'P(B): La suma es divisible entre 2 o 6 (o ambos).'}]:fields===2?[{key:'field_1',label:'Recuadro 1'},{key:'field_2',label:'Recuadro 2'}]:[{key:'answer',label:'Número de maneras'}], diagram_required:false,can_fill_integer:!blocked,can_fill_fraction:!blocked,fill_blockers:blocked?['editor_missing']:[] };
+      fields:events?[{key:'field_1',label:'P(A): La suma es mayor que 9.'},{key:'field_2',label:'P(B): La suma es divisible entre 2 o 6 (o ambos).'}]:fields>1?Array.from({length:fields},(_,index)=>({key:`field_${index+1}`,label:`Recuadro ${index+1}`})):[{key:'answer',label:'Número de maneras'}], diagram_required:false,can_fill_integer:!blocked,can_fill_fraction:!blocked,fill_blockers:blocked?['editor_missing']:[],
+      ...(blocked?{response_controls:{tables:1,draggable:3}}:{}) };
     const exact=(graph && !graphUnverified)||events;
     const answers=choice?[{field_key:'answer',value:choice,unit:''}]
       :graph?[{field_key:'answer',value:'(-5, 1), (-7, 5), (-6, 2), (-4, 2), (-3, 5)',unit:''}]
@@ -130,6 +131,20 @@ test('opciones: una propuesta con un identificador desconocido queda bloqueada',
   await page.getByRole('button', { name:'Consultar vista previa' }).click();
   await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo seleccionar opciones/ }), /selección válida/);
   await expect(page.getByRole('list', { name:'Opciones propuestas' })).toHaveCount(0);
+});
+
+test('una captura autorizada puede crear la vista previa sin lectura previa', async ({ page }) => {
+  await prepare(page, { blocked:true });
+  await page.getByLabel('Pestaña ALEKS que autorizas').selectOption('7');
+  await page.getByRole('button', { name:'Vincular pestaña', exact:true }).click();
+  const preview = page.getByRole('button', { name:'Consultar vista previa' });
+  await expect(preview).toBeDisabled();
+  await page.getByLabel(/Adjuntar captura de la pestaña vinculada/).check();
+  await preview.click();
+  await expect(page.getByText('tablas o cuadrículas (1) · elementos arrastrables (3)')).toBeVisible();
+  await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo escribir/ }), /recuadro/);
+  const commands = await page.evaluate(() => (window as any).bridgeMock.commands as {command:string}[]);
+  expect(commands.filter(command => command.command==='preview')).toMatchObject([{includeImage:true}]);
 });
 
 test('parábola: una vista previa comprobada permite autorizar los controles nativos con una sola casilla',async({page})=>{
@@ -282,7 +297,7 @@ for(const options of [{version:'0.5.0'},{version:''},{legacy:true}]) {
     await expect(page.getByRole('button',{name:'Autorizar e iniciar recorrido'})).toHaveCount(0);
   });
 }
-for(const fields of [1,2]) {
+for(const fields of [1,2,3]) {
   test(`autoriza decimales con cm² para ${fields} campo(s) con versiones vigentes`,async({page})=>{
     await prepare(page,{fields,decimal:true});await bindRead(page);
     await page.getByRole('button',{name:'Consultar vista previa'}).click();

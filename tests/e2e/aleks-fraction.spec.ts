@@ -17,8 +17,8 @@ test.beforeEach(async({page})=>{
 });
 
 test('gramática cerrada de enteros, decimales y fracciones reducidas con componentes acotados',async({page})=>{
-  const result=await page.evaluate(()=>({valid:['0','0/1','123','1/5','5/3','999999999999/2','1.5','169,56'].map(window.fractionTest.parseSupportedAnswer),
-    invalid:['0/2','2/4','1/0','1/-5','-1/5','1 / 5','01/5','1.5,0','1,,5','π','alert(1)','1000000000000/3'].map(value=>Boolean(window.fractionTest.parseSupportedAnswer(value)))}));
+  const result=await page.evaluate(()=>({valid:['0','0/1','123','1/5','5/3','999999999999/2','1.5','169,56','-1/5','−12','−0.5'].map(window.fractionTest.parseSupportedAnswer),
+    invalid:['0/2','2/4','1/0','1/-5','−2/4','--1/5','1 / 5','01/5','1.5,0','1,,5','π','alert(1)','1000000000000/3'].map(value=>Boolean(window.fractionTest.parseSupportedAnswer(value)))}));
   expect(result.valid.every(Boolean)).toBe(true);expect(result.invalid.some(Boolean)).toBe(false);
 });
 
@@ -41,6 +41,25 @@ for(const mode of ['fraction','reverse-order','zero-denominator','unreduced','mi
     },mode);
     if(mode==='fraction' || mode==='reverse-order')expect(result).toMatchObject({status:'readable',value:'1/5'});
     else expect(result.status).toBe('unsupported');
+  });
+}
+
+for(const mode of ['aligned','overlapping','detached','denominator'] as const) {
+  test(`comprueba la posición de un signo menos independiente: ${mode}`,async({page})=>{
+    const read=await page.evaluate(mode=>{
+      const root=document.querySelector<HTMLElement>('.ansed_root')!,tree=root.querySelector<HTMLElement>('.ansed_tree')!;
+      root.style.height='64px';tree.style.height='64px';
+      const glyph=(text:string,top:number,left:number)=>{
+        const node=document.createElement('span');node.className='AnsedObject';node.textContent=text;
+        node.style.cssText=`position:absolute;left:${left}px;top:${top}px;height:20px;font:18px monospace`;
+        return node;
+      };
+      tree.replaceChildren(glyph('−',mode==='denominator'?28:15,mode==='overlapping'?24:mode==='detached'?1:13),
+        glyph('1',2,25),glyph('5',28,25));
+      return window.fractionTest.inspectSingleEditor(document).readback;
+    },mode);
+    if(mode==='aligned')expect(read).toMatchObject({status:'readable',value:'-1/5'});
+    else expect(read.status).toBe('unsupported');
   });
 }
 

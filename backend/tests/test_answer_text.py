@@ -12,6 +12,8 @@ from app.local_assistant import AssistAnswer, AssistProposal, AssistResult
     (r"\[\tfrac{15}{64}\]", "15/64"), (r"\(15/64\)", "15/64"),
     (" 00012 ", "12"), ("$12$", "12"), ("0/20", "0/1"),
     ("20/20", "1/1"), ("20/2", "10/1"), ("999999999999/3", "333333333333/1"),
+    ("-15/64", "-15/64"), ("−30/128", "-15/64"), (" −0012 ", "-12"),
+    ("−0,25", "-0,25"), (r"\frac{-15}{64}", "-15/64"), (r"$-\frac{30}{128}$", "-15/64"),
 ])
 def test_complete_numeric_representation_is_exact_and_idempotent(raw, expected):
     assert normalize_numeric_answer(raw) == expected
@@ -20,10 +22,10 @@ def test_complete_numeric_representation_is_exact_and_idempotent(raw, expected):
 
 @pytest.mark.parametrize("raw", [
     "La respuesta es 15/64", "15/64 = 0.234375", "15/64 cm", "15/64%", "15/0",
-    "-15/64", "15/-64", "0.234375", "(3/8)*(5/8)", "1 5/64", "15/6 4",
+    "15/-64", "−15/−64", "0.234375", "(3/8)*(5/8)", "1 5/64", "15/6 4",
     "15²/64", "¹⁵/₆₄", "１５/６４", "15\u200b/64", "15\u202e/64",
     "1234567890123/1234567890123", "0000000000015/64", "9999999999999",
-    r"\frac{1+14}{64}", r"\frac{-15}{64}", r"\frac{15}{64}x", r"\frac{15}{0}",
+    r"\frac{1+14}{64}", r"-\frac{-15}{64}", r"\frac{15}{64}x", r"\frac{15}{0}",
     r"$\frac{15}{64}", "$$15/64$$", "`15/64`", "[15/64]", "15/64; alert(1)",
     r"\frac{15}{64}\frac{1}{2}", "", " ",
 ])

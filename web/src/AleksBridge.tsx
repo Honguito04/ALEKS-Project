@@ -1,9 +1,9 @@
 import { WRITER_VERSION,UPDATE_WRITER_MESSAGE } from '../../extension/src/writer-version';
 import { useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { z } from 'zod';
-import type { AssistContext, AssistView } from '../../extension/src/shared';
+import type { AssistContext, AssistView, ResponseControls } from '../../extension/src/shared';
 import type { AutomationView } from '../../extension/src/aleks-automation';
-import { assistContextSchema, assistResultSchema } from '../../extension/src/shared';
+import { MAX_ASSIST_FIELDS, assistContextSchema, assistResultSchema } from '../../extension/src/shared';
 import { automationLimitsSchema } from '../../extension/src/aleks-automation';
 import { fillBlockerMessages, automationProposalMessages } from '../../extension/src/assist-readiness';
 import { drawableParabola, emptyParabolaContext } from '../../extension/src/parabola-answer';
@@ -12,6 +12,11 @@ import './bridge.css';
 
 const EXTENSION_ID = 'fjjgjakbpjhhegekcjogilmfheaicjge';
 const PORT_NAME = 'aleks-web-bridge-v1';
+const controlLabels: Record<keyof ResponseControls, string> = {
+  text_fields: 'campos de entrada', selection: 'casillas o radios', menus: 'menús desplegables',
+  tables: 'tablas o cuadrículas', graphics: 'superficies gráficas', sliders: 'controles de ajuste',
+  draggable: 'elementos arrastrables', frames: 'marcos'
+};
 type Tab = { id: number; title: string; active?: boolean };
 type Snapshot = { connected: boolean; writerVersion?: string; tab?: Tab; context?: AssistContext; proposal?: AssistView;
   automation?: AutomationView; providerCalls?: number; providerCallsUncertain?: boolean; interrupted?: string };
@@ -21,7 +26,7 @@ type IssuedCapability = { id: string; csrf: string };
 const tabSchema = z.object({ id: z.number().int().nonnegative(), title: z.string().max(500), active: z.boolean().optional() }).strict();
 const proposalSchema = z.object({ id: z.uuid(), context: assistContextSchema, result: assistResultSchema }).strict();
 const conciseFieldLabel = (label: string) =>
-  /^(?:P\([A-Z]\)|Recuadro\s+[12])(?=\s|:|$)/u.exec(label)?.[0] ?? label.replace(/[.：:]\s*$/u, '');
+  /^(?:P\([A-Z]\)|Recuadro\s+\d+)(?=\s|:|$)/u.exec(label)?.[0] ?? label.replace(/[.：:]\s*$/u, '');
 const automationSchema = z.object({ id: z.uuid(), phase: z.enum(['LEYENDO', 'RESOLVIENDO', 'LISTO', 'ENVIANDO', 'CORRECTA', 'AVANZANDO', 'DETENIDO', 'COMPLETADO']),
   active: z.boolean(), busy: z.boolean(), canContinue: z.boolean(), accepted: z.number().int().min(0).max(100), aiCalls: z.number().int().min(0).max(100),
   started: z.number(), limits: automationLimitsSchema, message: z.string().max(4000), answer: z.string().max(500).optional() }).strict();
@@ -166,7 +171,12 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
           : name === 'preview' ? z.object({ proposal: proposalSchema }).strict().parse(raw)
           : name === 'start' ? z.object({ automation: automationSchema }).strict().parse(raw) : snapshotSchema.parse(raw);
         if (epoch !== lifecycle.current || operation !== action.current) return;
-        setSnapshot(previous => name === 'bind' || name === 'draw' || name === 'status' || name === 'stop' ? value as Snapshot : { ...previous, ...(name === 'read' ? {proposal:undefined} : {}), ...value, connected: true });
+        setSnapshot(previous => {
+          if (name === 'bind' || name === 'draw' || name === 'status' || name === 'stop') return value as Snapshot;
+          const update = value as Partial<Snapshot>;
+          return { ...previous, ...(name === 'read' ? {proposal:undefined} : {}), ...update,
+            context: update.context ?? previous?.context ?? update.proposal?.context, connected: true };
+        });
         if (name === 'bind' || name === 'read' || name === 'stop' || name === 'draw') setAuthorized(false);
         if (name === 'bind') { setNativeKeyboard(false); setIncludeImage(false); }
         setNotice(name === 'bind' ? 'Pestaña vinculada. Lee la actividad antes de consultar.'
@@ -191,7 +201,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   const graphing = context?.fill_blockers.includes('graph_editor');
   const readyGraph = context && emptyParabolaContext(context);
   const canDraw = Boolean(readyGraph && context.fingerprint === proposal?.context.fingerprint && drawableParabola(proposal));
-  const eligible = Boolean(context && [1,2].includes(context.fields.length) && !context.diagram_required &&
+  const eligible = Boolean(context && context.fields.length <= MAX_ASSIST_FIELDS && !context.diagram_required &&
     (context.can_fill_integer || context.can_fill_fraction) && !context.fill_blockers.length);
   const readyChoice = Boolean(context && choiceAvailable(context));
   const canSelect = Boolean(readyChoice && context?.fingerprint === proposal?.context.fingerprint && selectedChoiceKeys(proposal));
@@ -214,7 +224,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   const useNativeControls = Boolean(graphing || choice) || nativeKeyboard;
   const format = choice ? `${choice.options.length} opciones · ${choice.mode === 'single' ? 'selección única' : 'selección múltiple'}`
     : graphing ? (readyGraph ? 'Cuadrícula vacía compatible con el trazado' : 'Cuadrícula ocupada o incompatible con el trazado')
-    : eligible ? (context?.fields.length === 2 ? 'Dos recuadros vacíos compatibles' : 'Recuadro vacío compatible') : 'Escritura automática bloqueada';
+    : eligible ? (context!.fields.length > 1 ? `${context!.fields.length} recuadros vacíos compatibles` : 'Recuadro vacío compatible') : 'Escritura automática bloqueada';
   const answerRows = proposal?.context.fields.flatMap(field => {
     const answer = proposal.result.proposal.answers.find(answer => answer.field_key === field.key);
     return answer ? [{ field, answer, label: conciseFieldLabel(field.label) }] : [];
@@ -225,6 +235,11 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
     Number.isInteger(numericLimits.maxAICalls) && numericLimits.maxAICalls >= 1 && numericLimits.maxAICalls <= 100;
   const running = Boolean(automation?.active);
   const unsupported = Boolean(context && !eligible && !readyChoice && !readyGraph);
+  const controls = context?.response_controls;
+  const controlSummary = controls ? (Object.keys(controlLabels) as (keyof ResponseControls)[])
+    .filter(kind => controls[kind]).map(kind => `${controlLabels[kind]} (${controls[kind]})`).join(' · ') : '';
+  const canPreview = (context || includeImage) && !context?.fill_blockers.includes('choice_unrecognized') &&
+    !(choice && context?.diagram_required);
   function startRun() {
     if (suspended || !snapshot?.tab || busy || running || !authorized || !validLimits) return;
     if (!context || !canRun || !useNativeControls) {
@@ -240,7 +255,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
     if (!context) return;
     const report = { version: WRITER_VERSION, blockers: context.fill_blockers, diagram: context.diagram_required,
       fields: context.fields.length, graph: Boolean(graphing), selectionMode: choice?.mode,
-      options: choice?.options.length, choice: context.choice_diagnostic };
+      options: choice?.options.length, choice: context.choice_diagnostic, responseControls: controls };
     try {
       await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
       setNotice('Diagnóstico copiado. Puedes compartirlo sin el HTML de la página.');
@@ -262,9 +277,9 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
       {snapshot?.tab && <>
         <p className="bridge-bound">Vinculada: <strong>{snapshot.tab.title || 'ALEKS'}</strong> · pestaña {snapshot.tab.id}</p>
         {!choice && <label className="check-label"><input type="checkbox" checked={includeImage} disabled={Boolean(busy) || running} onChange={event => { setIncludeImage(event.target.checked); setAuthorized(false); setSnapshot(previous => previous ? { ...previous, proposal: undefined } : previous); }} />Adjuntar captura de la pestaña vinculada solo para vista previa; requiere permiso de Chrome y no autoriza escritura</label>}
-        <div className="bridge-actions"><button className="secondary" disabled={Boolean(busy) || running} onClick={() => void perform('read')}>Leer actividad ALEKS</button><button className="secondary" disabled={!context || Boolean(busy) || running || context.fill_blockers.includes('choice_unrecognized') || Boolean(choice && context.diagram_required)} onClick={() => void perform('preview', { includeImage: !choice && includeImage })}>{busy === 'preview' ? 'Preparando vista previa…' : 'Consultar vista previa'}</button><button className="inline-button" disabled={Boolean(busy)} onClick={() => void perform('status')}>Actualizar estado</button></div>
+        <div className="bridge-actions"><button className="secondary" disabled={Boolean(busy) || running} onClick={() => void perform('read')}>Leer actividad ALEKS</button><button className="secondary" disabled={!canPreview || Boolean(busy) || running} onClick={() => void perform('preview', { includeImage: !choice && includeImage })}>{busy === 'preview' ? 'Preparando vista previa…' : 'Consultar vista previa'}</button><button className="inline-button" disabled={Boolean(busy)} onClick={() => void perform('status')}>Actualizar estado</button></div>
       </>}
-      {context && <div className="bridge-context"><h3>Actividad observada</h3><p className="bridge-statement">{context.statement}</p><dl className="bridge-diagnostics"><div><dt>Respuestas solicitadas</dt><dd>{context.fields.map(field => field.label).join(' · ')}</dd></div><div><dt>Unidad predefinida</dt><dd>{context.fixed_unit || 'Sin unidad reconocida'}</dd></div><div><dt>Formato</dt><dd>{format}</dd></div><div><dt>Huella de actividad</dt><dd><code>{context.fingerprint}</code></dd></div></dl></div>}
+      {context && <div className="bridge-context"><h3>Actividad observada</h3><p className="bridge-statement">{context.statement}</p><dl className="bridge-diagnostics"><div><dt>Respuestas solicitadas</dt><dd>{context.fields.map(field => field.label).join(' · ')}</dd></div><div><dt>Unidad predefinida</dt><dd>{context.fixed_unit || 'Sin unidad reconocida'}</dd></div><div><dt>Formato</dt><dd>{format}</dd></div>{controlSummary && <div><dt>Posibles controles de respuesta</dt><dd>{controlSummary}</dd></div>}<div><dt>Huella de actividad</dt><dd><code>{context.fingerprint}</code></dd></div></dl></div>}
       {choice && <details className="bridge-context"><summary>Opciones leídas en ALEKS</summary><ol>{choice.options.map(option => <li key={option.key}>{option.label}</li>)}</ol></details>}
       {proposal && <div className="bridge-proposal"><p className={`verification-tag ${proposal.result.verified ? 'verified' : 'unverified'}`}>{proposal.result.verified ? 'Resultado comprobado' : 'Propuesta de IA sin verificar'}</p>
         {proposal.context.choice ? choicePreviewKeys && <ul aria-label="Opciones propuestas">{proposal.context.choice.options.filter(option => choicePreviewKeys.includes(option.key)).map(option => <li key={option.key}>{option.label}</li>)}</ul>

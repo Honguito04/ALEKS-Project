@@ -22,6 +22,21 @@ test('contexto sin HTML, URLs o buffer; cambia al cambiar el enunciado o llenar 
   expect(result.before.can_fill_integer).toBe(true);expect(result.before.fields).toEqual([{key:'answer',label:'Respuesta del ejercicio'}]);
   expect(JSON.stringify(result)).not.toContain('PRIVATE_BUFFER');expect(result.after.fingerprint).not.toBe(result.before.fingerprint);
 });
+test('diagnostica controles visibles sin copiar atributos ni valores',async({page})=>{
+  const context=await page.evaluate(async()=>{
+    document.querySelector('.ansed_root')?.remove();
+    document.body.insertAdjacentHTML('beforeend', `
+      <div id="private-drag" draggable="true">PRIVATE_LABEL</div>
+      <div hidden draggable="true">Fuera de vista</div>
+      <input type="range" value="37">
+      <textarea>PRIVATE_VALUE</textarea>
+      <nav><div draggable="true">Fuera de la actividad</div></nav>`);
+    return window.assistContext(document);
+  });
+  expect(context.can_fill_integer).toBe(false);
+  expect(context.response_controls).toMatchObject({draggable:1,sliders:1,text_fields:1});
+  expect(JSON.stringify(context.response_controls)).not.toMatch(/PRIVATE|private-drag|37/);
+});
 test('escritura solo se confirma si un editor sintético refleja el entero; nunca pulsa Verificar',async({page})=>{
   const result=await page.evaluate(async()=>{
     // Protocolo sintético de prueba, no implementación ni eventos reales de ALEKS.

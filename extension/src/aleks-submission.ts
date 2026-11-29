@@ -9,8 +9,9 @@ import { visible,disabled } from './aleks-dom';
 import { resolveAleksRoute,type AleksRouteObservation } from './aleks-route';
 import { drawAleksParabola,type GraphClick } from './aleks-graph';
 import { emptyParabolaContext,type PlotPoint } from './parabola-answer';
-import { markAleksChoice } from './aleks-choice';
+import { inspectAleksChoice,markAleksChoice } from './aleks-choice';
 import { choiceAvailable,choiceIdentity } from './choice-answer';
+import { numericAnswerTable } from './aleks-numeric-table';
 
 const SUBMITS=[
   ['button#smt_bottomnav_button_input_checkAnswer.checkAnswer[type="button"]','Verificar'],
@@ -96,18 +97,30 @@ export class AleksSubmission {
     return this.verify(signal,async()=>{
       const ordered=answerRoots(this.document),inputs=ordered.map(root=>root.querySelector('input.ansed_input'));
       const eventOrder=probabilityRowOrder(ordered)?.join();
+      const table=numericAnswerTable(ordered);
       if(ordered.length!==(Array.isArray(value)?value.length:1) || !ordered.length)throw Error('Los recuadros no corresponden a todas las respuestas de esta entrega.');
       const root=ordered[0],fixedUnit=inspectAleksEditor(this.document).singleEditor.readback.fixed_unit;
       await fillAssistAnswer(this.document,fingerprint,value,signal,nativeInput);
       return {confirm:()=>{
+        if(inspectAleksChoice(this.document))throw Error('Aparecieron opciones de selección. No se entregó la respuesta.');
         const editor=inspectAleksEditor(this.document);
-        const valid=Array.isArray(value)?ordered.every((node,i)=>{
-          const field=inspectEditorRoot(node),current=answerRoots(this.document);
-          const answer=value.find(answer=>answer.field_key===(ordered.length===1?'answer':`field_${i+1}`));
-          return probabilityRowOrder(current)?.join()===eventOrder && current.length===ordered.length && current[i]===node && node.querySelector('input.ansed_input')===inputs[i] && this.document.activeElement===inputs.at(-1) && field.status==='observed' && !field.disabled && field.readback.status==='readable' &&
-            sameAnswer(field.readback.value,answer?.value) && !field.readback.fixed_unit && field.readback.selected_unit===answerUnit(answer?.unit || '');
-        }):ordered.length===1 && root.querySelector('input.ansed_input')===inputs[0] && this.document.activeElement===inputs[0] && editor.singleEditor.status==='observed' && !editor.singleEditor.disabled && editor.singleEditor.readback.status==='readable' &&
-          sameAnswer(editor.singleEditor.readback.value,value) && !editor.singleEditor.readback.selected_unit && editor.singleEditor.readback.fixed_unit===fixedUnit;
+        let valid:boolean;
+        if(Array.isArray(value)) {
+          const current=answerRoots(this.document);
+          if(table) {
+            const currentTable=numericAnswerTable(current);
+            if(currentTable?.table!==table.table || currentTable.signature!==table.signature)throw Error('Los datos de la tabla cambiaron antes de verificar. No se entregó el ejercicio.');
+          }
+          valid=probabilityRowOrder(current)?.join()===eventOrder && current.length===ordered.length && this.document.activeElement===inputs.at(-1) && ordered.every((node,i)=>{
+            const field=inspectEditorRoot(node);
+            const answer=value.find(answer=>answer.field_key===(ordered.length===1?'answer':`field_${i+1}`));
+            return current[i]===node && node.querySelector('input.ansed_input')===inputs[i] && field.status==='observed' && !field.disabled && field.readback.status==='readable' &&
+              sameAnswer(field.readback.value,answer?.value) && !field.readback.fixed_unit && field.readback.selected_unit===answerUnit(answer?.unit || '');
+          });
+        } else {
+          valid=ordered.length===1 && root.querySelector('input.ansed_input')===inputs[0] && this.document.activeElement===inputs[0] && editor.singleEditor.status==='observed' && !editor.singleEditor.disabled && editor.singleEditor.readback.status==='readable' &&
+            sameAnswer(editor.singleEditor.readback.value,value) && !editor.singleEditor.readback.selected_unit && editor.singleEditor.readback.fixed_unit===fixedUnit;
+        }
         if(!root.isConnected || !visible(root) || !valid)throw Error('El recuadro cambió antes de verificar. No se entregó la respuesta.');
       }};
     });

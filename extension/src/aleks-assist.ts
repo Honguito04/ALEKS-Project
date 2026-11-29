@@ -1,4 +1,4 @@
-import { assistContextSchema,type AssistContext,type FillBlocker } from './shared';
+import { MAX_ASSIST_FIELDS,assistContextSchema,type AssistContext,type FillBlocker } from './shared';
 import { readAleksPrompt } from './aleks-prompt';
 import { inspectAleksEditor } from './aleks-editor';
 import { visible,disabled } from './aleks-dom';
@@ -8,6 +8,8 @@ import { probabilityRowOrder } from './aleks-answer-roots';
 import { parseSupportedAnswer,sameAnswer } from './answer-format';
 import { inspectParabolaGrid,isEmptyParabolaGrid } from './aleks-graph';
 import { aleksChoiceDiagnostics, inspectAleksChoice } from './aleks-choice';
+import { numericAnswerTable } from './aleks-numeric-table';
+import { inspectResponseControls } from './response-controls';
 
 // Una definición de A y B también puede preceder a una sola pregunta sobre
 // A ∩ B. Solo la petición explícita de probabilidades separadas crea campos.
@@ -27,7 +29,7 @@ function requestedEventLabels(statement: string): Map<string, string> | undefine
     const label = 'P(' + name + '): ' + definition;
     labels.set(name, label.length > 200 ? label.slice(0, 199) + '…' : label);
   }
-  if (labels.size > 12) throw Error('Hay demasiados sucesos para esta consulta.');
+  if (labels.size > MAX_ASSIST_FIELDS) throw Error('Hay demasiados sucesos para esta consulta.');
   return labels;
 }
 
@@ -41,17 +43,21 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   const editor=inspectAleksEditor(document),single=editor.singleEditor;
   const graphing=prompt.graphingExerciseDetected;
   const graph=graphing && !prompt.diagramReferenceDetected?inspectParabolaGrid(document):undefined;
-  const pair=answerRoots(document);
-  if(pair.length>12)throw Error('Hay demasiados recuadros para esta consulta.');
-  const choiceEditor=!graphing && !pair.length ? inspectAleksChoice(document) : undefined;
-  const diagnosis=!graphing && !pair.length && !choiceEditor ? aleksChoiceDiagnostics(document) : undefined;
+  const roots=answerRoots(document);
+  if(roots.length>MAX_ASSIST_FIELDS)throw Error('Hay demasiados recuadros para esta consulta.');
+  const table=readable ? numericAnswerTable(roots) : undefined;
+  const tableFits=table && prompt.statement!.length+1+table.description.length<=8000;
+  const observedChoice=!graphing ? inspectAleksChoice(document) : undefined;
+  const mixedChoices=Boolean(observedChoice && roots.length);
+  const choiceEditor=!roots.length ? observedChoice : undefined;
+  const diagnosis=!graphing && !roots.length && !choiceEditor ? aleksChoiceDiagnostics(document) : undefined;
   const choiceExpected=Boolean(choiceEditor || diagnosis?.intent || diagnosis?.candidateCount);
   const definitions = readable ? requestedEventLabels(prompt.statement!) : undefined;
-  const rowOrder = probabilityRowOrder(pair);
+  const rowOrder = probabilityRowOrder(roots);
   // Generic unlabelled editors cannot establish which event belongs to which
   // box. Keep separate answers for preview, but require the confirmed rows to
   // write to an explicitly named probability event.
-  const mismatch = Boolean(definitions && (definitions.size !== pair.length ||
+  const mismatch = Boolean(definitions && (definitions.size !== roots.length ||
     !rowOrder || rowOrder.some(event => !definitions.has(event))));
   let fields: AssistContext['fields'];
   if (graphing) {
@@ -60,14 +66,14 @@ export async function assistContext(document:Document,allowImage=false):Promise<
     fields = [{ key:'answer',label:choiceEditor?.choice.mode==='single'?'Opción única':'Opciones a marcar' }];
   } else if (editor.circleTable.status === 'observed') {
     fields = editor.circleTable.fields.map(field => ({ key: field.kind, label: field.label }));
-  } else if (definitions || rowOrder || pair.length > 1) {
+  } else if (definitions || rowOrder || roots.length > 1) {
     let labels: string[];
     if (rowOrder && !mismatch) {
       labels = rowOrder.map(event => definitions?.get(event) ?? 'P(' + event + ')');
     } else if (definitions) {
       labels = [...definitions.values()];
     } else {
-      labels = pair.map((_, i) => `Recuadro ${i + 1} en orden visual de arriba abajo e izquierda a derecha; una respuesta por campo`);
+      labels = table?.labels ?? roots.map((_, i) => `Recuadro ${i + 1} en orden visual de arriba abajo e izquierda a derecha; una respuesta por campo`);
     }
     fields = labels.map((label, i) => ({ key: `field_${i + 1}`, label }));
   } else {
@@ -77,8 +83,8 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   }
   const fill_blockers:FillBlocker[]=[];
   if(!readable)fill_blockers.push('unreadable_prompt');
-  const pairRead=pair.map(inspectEditorRoot);
-  const two=pair.length===2 && editor.circleTable.status!=='observed';
+  const multiple=(roots.length===2 || Boolean(tableFits)) && editor.circleTable.status!=='observed';
+  const readbacks=multiple ? roots.map(inspectEditorRoot) : undefined;
   if(graphing) {
     fill_blockers.push('graph_editor');
   } else if(choiceExpected) {
@@ -89,17 +95,20 @@ export async function assistContext(document:Document,allowImage=false):Promise<
     }
   } else if(mismatch) {
     fill_blockers.push('field_count_mismatch');
-  } else if(two) {
-    if(pairRead.some(field=>field.status!=='observed'))fill_blockers.push('editor_structure');
-    if(pairRead.some(field=>field.disabled))fill_blockers.push('editor_disabled');
-    if(pairRead.some(field=>field.readback.status==='readable'))fill_blockers.push('editor_not_empty');
-    if(pairRead.some(field=>field.readback.status==='unsupported' || field.readback.fixed_unit))fill_blockers.push('unsupported_readback');
+  } else if(readbacks) {
+    if(readbacks.some(field=>field.status!=='observed'))fill_blockers.push('editor_structure');
+    if(readbacks.some(field=>field.disabled))fill_blockers.push('editor_disabled');
+    if(readbacks.some(field=>field.readback.status==='readable'))fill_blockers.push('editor_not_empty');
+    if(readbacks.some(field=>field.readback.status==='unsupported' || field.readback.fixed_unit))fill_blockers.push('unsupported_readback');
+  } else if(roots.length>2) {
+    fill_blockers.push('multiple_editors');
   } else if(single.status!=='observed')fill_blockers.push(single.status==='ambiguous'?'multiple_editors':single.status==='missing'?'editor_missing':'editor_structure');
   else {
     if(single.disabled)fill_blockers.push('editor_disabled');
     if(single.readback.status==='readable')fill_blockers.push('editor_not_empty');
     if(single.readback.status==='unsupported')fill_blockers.push('unsupported_readback');
   }
+  if(mixedChoices)fill_blockers.push('mixed_response_controls');
   if(editor.resultMarker.positiveMessageCount>0 || editor.nextControl.count>0 || editor.nextTopicControl.count>0)fill_blockers.push('result_present');
   if(prompt.diagramReferenceDetected && !graphing)fill_blockers.push('diagram_required');
   const can_fill_integer=!choiceExpected && fill_blockers.length===0;
@@ -112,14 +121,16 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   // Verificar y el menú pueden aparecer al enfocar. No son utilizados para
   // introducir el número y no forman parte de esta huella de escritura.
   const source=JSON.stringify([prompt.fingerprint,fallback,fields,fill_blockers,editor.inputDiagnostics.presentCount,
-    single.status,single.rootCount,single.disabled,single.readback,editor.circleTable,two?pairRead:undefined,
+    single.status,single.rootCount,single.disabled,single.readback,editor.circleTable,readbacks,
+    ...(tableFits?[table.signature]:[]),
     ...(graphing?[graph?.signature,canDraw]:[]),...(choiceExpected?[choiceEditor?.signature,canSelect]:[])]);
   const fingerprint=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source)))].map(value=>value.toString(16).padStart(2,'0')).join('');
-  return assistContextSchema.parse({fingerprint,statement:readable?prompt.statement:'No fue posible leer el enunciado como texto estructurado. Interpreta únicamente el ejercicio visible en la captura adjunta; si faltan datos, indícalo.',
+  return assistContextSchema.parse({fingerprint,statement:readable?(tableFits?`${prompt.statement}\n${table.description}`:prompt.statement):'No fue posible leer el enunciado como texto estructurado. Interpreta únicamente el ejercicio visible en la captura adjunta; si faltan datos, indícalo.',
     fields,diagram_required:!readable || Boolean(prompt.diagramReferenceDetected),can_fill_integer,can_fill_fraction,fill_blockers,
     ...(graphing?{can_draw_parabola:canDraw}:{}),
     ...(choiceEditor?{choice:choiceEditor.choice,can_select_options:canSelect}:{}),
     ...(choiceExpected && diagnosis?{choice_diagnostic:diagnosis}:{}),
+    ...(!can_fill_integer && !canDraw && !canSelect?{response_controls:inspectResponseControls(document)}:{}),
     ...(!graphing && !choiceExpected && fields.length===1 && single.readback.fixed_unit?{fixed_unit:single.readback.fixed_unit}:{})});
 }
 
@@ -131,8 +142,9 @@ export type FieldAnswer={field_key:string;value:string;unit?:string};
 export type NativeInput=(guard:()=>Promise<void>)=>Promise<void>;
 export async function fillAssistAnswer(document:Document,fingerprint:string,value:string|FieldAnswer[],signal:AbortSignal,nativeInput?:NativeInput) {
   if(Array.isArray(value))return fillEditorAnswers(document,fingerprint,value,signal,nativeInput);
-  if(!parseSupportedAnswer(value))throw Error('La respuesta debe ser un entero, decimal o una fracción reducida no negativa, sin unidad.');
-  return fillScalar(document,fingerprint,value,signal,nativeInput);
+  const answer=parseSupportedAnswer(value);
+  if(!answer)throw Error('La respuesta debe ser un entero, decimal o una fracción reducida, sin unidad.');
+  return fillScalar(document,fingerprint,answer.value,signal,nativeInput);
 }
 
 /** Una sola tentativa, iniciada desde el panel, en un recuadro vacío.
@@ -140,8 +152,9 @@ export async function fillAssistAnswer(document:Document,fingerprint:string,valu
  * eventos públicos sintéticos: la lectura visual decide si funcionaron.
  */
 export async function fillAssistInteger(document:Document,fingerprint:string,value:string,signal:AbortSignal) {
-  if(!/^(0|[1-9]\d{0,11})$/u.test(value))throw Error('La escritura asistida admite únicamente un entero sin unidad.');
-  return fillScalar(document,fingerprint,value,signal);
+  const answer=parseSupportedAnswer(value);
+  if(answer?.kind!=='integer')throw Error('La escritura asistida admite únicamente un entero sin unidad.');
+  return fillScalar(document,fingerprint,answer.value,signal);
 }
 
 async function fillScalar(document:Document,fingerprint:string,value:string,signal:AbortSignal,nativeInput?:NativeInput) {

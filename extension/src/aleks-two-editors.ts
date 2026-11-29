@@ -5,17 +5,22 @@ import { readAleksPrompt } from './aleks-prompt';
 import { visible,disabled } from './aleks-dom';
 import { answerUnit } from './answer-units';
 import { parseSupportedAnswer,sameAnswer } from './answer-format';
+import { MAX_ASSIST_FIELDS } from './shared';
+import { numericAnswerTable } from './aleks-numeric-table';
+import { inspectAleksChoice } from './aleks-choice';
 
 import { answerRoots,probabilityRowOrder } from './aleks-answer-roots';
 export { answerRoots } from './aleks-answer-roots';
 
-/** Orden visual estable. Nunca concatena dos respuestas. Selecciona únicamente los botones de cm aportados. */
+/** Orden visual estable y una respuesta por campo. Selecciona únicamente los botones de cm aportados. */
 export async function fillEditorAnswers(document:Document,fingerprint:string,answers:FieldAnswer[],signal:AbortSignal,nativeInput?:NativeInput) {
   signal.throwIfAborted();
   const promptNode=document.querySelector('#algoPrompt'),prompt=await readAleksPrompt(document);signal.throwIfAborted();
   const context=await assistContext(document);signal.throwIfAborted();
   const roots=answerRoots(document),inputs=roots.map(root=>root.querySelector<HTMLInputElement>('input.ansed_input')!);
-  if(context.fingerprint!==fingerprint || !context.can_fill_integer || ![1,2].includes(roots.length) || answers.length!==roots.length || context.fields.length!==roots.length ||
+  const table=numericAnswerTable(roots);
+  if(context.fingerprint!==fingerprint || !context.can_fill_integer || !roots.length || roots.length>MAX_ASSIST_FIELDS ||
+    (roots.length>2 && !table) || answers.length!==roots.length || context.fields.length!==roots.length ||
     new Set(answers.map(answer=>answer.field_key)).size!==roots.length ||
     context.fields.some(field=>!answers.some(answer=>answer.field_key===field.key && parseSupportedAnswer(answer.value))))throw Error('Se necesita una respuesta válida por cada campo del ejercicio actual.');
   const eventOrder=probabilityRowOrder(roots)?.join();
@@ -25,7 +30,7 @@ export async function fillEditorAnswers(document:Document,fingerprint:string,ans
     if(raw && !['cm','cm^2','cm^3'].includes(unit || ''))throw Error('Unidad no admitida para seleccionar.');
     return unit;
   });
-  const values=context.fields.map(field=>answers.find(answer=>answer.field_key===field.key)!.value);
+  const values=context.fields.map(field=>parseSupportedAnswer(answers.find(answer=>answer.field_key===field.key)!.value)!.value);
   let completed=0;
   const guard=async(index:number)=>{
     signal.throwIfAborted();
@@ -33,6 +38,11 @@ export async function fillEditorAnswers(document:Document,fingerprint:string,ans
     const now=answerRoots(document),editor=inspectAleksEditor(document);
     if(document.querySelector('#algoPrompt')!==promptNode || current.fingerprint!==prompt.fingerprint || now.length!==roots.length || now.some((root,i)=>root!==roots[i]) || probabilityRowOrder(now)?.join()!==eventOrder ||
       editor.resultMarker.positiveMessageCount || editor.nextControl.count || editor.nextTopicControl.count)throw Error('El ejercicio o los recuadros cambiaron durante la escritura.');
+    if(inspectAleksChoice(document))throw Error('Aparecieron opciones de selección. No se entregó la respuesta.');
+    if(table) {
+      const currentTable=numericAnswerTable(now);
+      if(currentTable?.table!==table.table || currentTable.signature!==table.signature)throw Error('Los datos de la tabla cambiaron durante la escritura. No se entregó el ejercicio.');
+    }
     for(let i=0;i<roots.length;i++) {
       const field=inspectEditorRoot(roots[i]);
       if(!inputs[i].isConnected || roots[i].querySelector('input.ansed_input')!==inputs[i] || inputs[i].closest('.ansed_root')!==roots[i] || disabled(inputs[i]) || inputs[i].readOnly || field.status!=='observed' || field.readback.fixed_unit ||

@@ -944,10 +944,12 @@ it.each(['authorized','foreign-document','focus-lost','stopped'] as const)(
     }
   });
 
-it.each([false,true])('escribe dos campos por separado y rechaza repetir el índice de teclado; unidades: %s',async units=>{
-  const answers=[{field_key:'field_2',value:'6',unit:units?'cm²':''},{field_key:'field_1',value:'12',unit:units?'cm':''}];
+it.each([{count:2,units:false},{count:2,units:true},{count:3,units:false}])('escribe $count campos por separado y rechaza repetir el índice de teclado; unidades: $units',async({count,units})=>{
+  const values=['12','6','8'].slice(0,count);
+  const fields=values.map((_,i)=>({key:`field_${i+1}`,label:`Recuadro ${i+1}`}));
+  const answers=fields.map((field,i)=>({field_key:field.key,value:values[i],unit:units?['cm','cm²'][i]:''})).reverse();
   prepareAssist({...assistResult,proposal:{...assistResult.proposal,answers}});
-  const context={...assistContext,fields:[{key:'field_1',label:'Recuadro 1'},{key:'field_2',label:'Recuadro 2'}]};
+  const context={...assistContext,fields};
   tabsSend.mockImplementation(async(_id:number,message:Record<string,unknown>)=>({ok:true,data:message.type==='assistContext'?context:true}));
   expect((await send({scope:'ui',type:'nativeKeyboard',tabId:7,enabled:true})).ok).toBe(true);
   const proposal=(await send({scope:'ui',type:'assist',tabId:7,includeImage:false})).data;
@@ -955,15 +957,15 @@ it.each([false,true])('escribe dos campos por separado y rechaza repetir el índ
   tabsSend.mockImplementation(async(_id:number,message:Record<string,unknown>)=>{
     if(message.type!=='assistFill')return {ok:true,data:true};
     expect(message.value).toEqual(answers);writeId=String(message.nativeWriteId);
-    for(const fieldIndex of [0,1]) {
+    for(const fieldIndex of values.keys()) {
       expect((await send({scope:'content',type:'nativeType',writeId,fieldIndex,value:'999'},content())).ok).toBe(true);
       expect((await send({scope:'content',type:'nativeType',writeId,fieldIndex},content())).ok).toBe(false);
     }
     return {ok:true,data:{written:true}};
   });
   expect((await nativeFill(proposal.id)).ok).toBe(true);
-  expect(nativeCommand.mock.calls.map(call=>call[2].text).filter(Boolean)).toEqual(['1','2','6']);
-  expect((await send({scope:'content',type:'nativeType',writeId,fieldIndex:2},content())).ok).toBe(false);
+  expect(nativeCommand.mock.calls.map(call=>call[2].text).filter(Boolean)).toEqual([...values.join('')]);
+  expect((await send({scope:'content',type:'nativeType',writeId,fieldIndex:count},content())).ok).toBe(false);
 });
 
 it('conserva cm² en un campo y teclea únicamente el decimal de la propuesta',async()=>{
