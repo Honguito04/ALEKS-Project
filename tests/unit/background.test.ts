@@ -42,9 +42,11 @@ const content=():chrome.runtime.MessageSender=>({id,url,tab:{id:7,url,index:0,ac
 async function send(message:Record<string,unknown>,sender:chrome.runtime.MessageSender=ui):Promise<any> {
   return new Promise(resolve=>{if(listener(message,sender,resolve)!==true)resolve(undefined);});
 }
-it.each(['completo','detener','sin foco','sin permiso','sin clic'] as const)(
+it.each(['completo','detener','sin foco','sin permiso','sin clic','automático','sin confirmación','sin foco al verificar','respuesta rechazada'] as const)(
   'limita el clic de herramienta al documento y la secuencia autorizados (%s)', async mode => {
   const origin='https://bridge.example.test', documentId='aleks-palette-document', fingerprint='b'.repeat(64);
+  const automatic=['automático','sin confirmación','sin foco al verificar','respuesta rechazada'].includes(mode);
+  const submitType=automatic?'automationSubmitPalette':'applyToolPlan';
   const palette=[{key:'tool_1',label:'Pi'}], tool={tool:'tool_1',insert:'π'};
   const plan=mode==='sin permiso'?[tool]:[{digits:'2'},tool];
   const value=mode==='sin permiso'?'π':'2π';
@@ -52,6 +54,7 @@ it.each(['completo','detener','sin foco','sin permiso','sin clic'] as const)(
   const context={fingerprint,statement:'Introduce el doble de pi.',fields:[{key:'answer',label:'Respuesta'}],
     diagram_required:false,can_fill_integer:true,fill_blockers:[],palette};
   let accept!:(port:chrome.runtime.Port)=>void, receive!:(message:unknown)=>void, closed!:()=>void;
+  let resetRunId:unknown;
   const replies:any[]=[];
   Object.assign(chrome.runtime,{onConnectExternal:{addListener:(fn:typeof accept)=>{accept=fn;}}});
   chrome.scripting.executeScript=vi.fn(async()=>[{documentId,frameId:0}]) as any;
@@ -74,6 +77,7 @@ it.each(['completo','detener','sin foco','sin permiso','sin clic'] as const)(
   });
   tabsSend.mockImplementation(async (_id:number, message:Record<string,unknown>, options?:chrome.tabs.MessageSendOptions)=>{
     if(message.type==='assistContext')return {ok:true,data:context};
+    if(message.type==='automationReset')resetRunId=message.runId;
     if(message.type==='paletteTarget') {
       expect(options?.documentId).toBe(documentId);
       expect(message.step).toBe(1);
@@ -81,13 +85,19 @@ it.each(['completo','detener','sin foco','sin permiso','sin clic'] as const)(
       expect(duplicate.ok).toBe(false);
       return {ok:true,data:[80,45]};
     }
-    if(message.type!=='applyToolPlan')return {ok:true,data:true};
+    if(message.type!==submitType)return {ok:true,data:true};
     expect(options?.documentId).toBe(documentId);
     expect(message).toMatchObject({fingerprint,plan,palette});
+    if(automatic) {
+      expect(resetRunId).toEqual(expect.any(String));
+      expect(message.runId).toBe(resetRunId);
+    }
     const sender={...content(),documentId};
     const check={scope:'content',type:'paletteCheck',writeId:message.nativeWriteId};
     const type={...check,type:'nativeType',fieldIndex:0};
     const click={...check,type:'paletteClick',step:1,x:999,y:999};
+    const verify={...check,type:'paletteSubmitCheck',runId:message.runId};
+    expect((await send(verify,sender)).ok).toBe(false);
     expect((await send(click,sender)).ok).toBe(false);
     expect((await send(type,sender)).ok).toBe(false);
     expect((await send({...check,step:0},{...sender,documentId:'other-document'})).ok).toBe(false);
@@ -102,6 +112,17 @@ it.each(['completo','detener','sin foco','sin permiso','sin clic'] as const)(
     expect((await send(click,sender)).ok).toBe(false);
     if(!actualClick.ok)return actualClick;
     expect((await send({...check,step:2},sender)).ok).toBe(true);
+    if(automatic) {
+      expect((await send({...verify,runId:'otro recorrido'},sender)).ok).toBe(false);
+      expect((await send(verify,{...sender,documentId:'other-document'})).ok).toBe(false);
+      if(mode==='sin foco al verificar')nativeFocused=false;
+      if(mode!=='sin confirmación') {
+        expect((await send(verify,sender)).ok).toBe(mode!=='sin foco al verificar');
+        expect((await send(verify,sender)).ok).toBe(false);
+      }
+      return {ok:true,data:{status:mode==='respuesta rechazada'?'rejected':'accepted'}};
+    }
+    expect((await send(verify,sender)).ok).toBe(false);
     return {ok:true,data:{written:true,display:'2π'}};
   });
   vi.stubGlobal('__BRIDGE_WEB_ORIGIN__',origin);
@@ -123,20 +144,31 @@ it.each(['completo','detener','sin foco','sin permiso','sin clic'] as const)(
     const read=await command('read',{includeImage:true});
     expect(read.ok,read.error).toBe(true);
     if(mode==='sin permiso')chrome.permissions.contains=vi.fn(async spec=>!spec.permissions?.includes('debugger')) as typeof chrome.permissions.contains;
-    const applied=await command('applyTools',{proposalId:read.value.proposal.id});
-    expect(applied.ok,applied.error).toBe(mode==='completo');
+    if(automatic) {
+      const started=await command('start',{fingerprint,proposalId:read.value.proposal.id,includeImage:true,nativeKeyboard:true,
+        limits:{maxExercises:1,maxMinutes:1,maxAICalls:2}});
+      expect(started.ok,started.error).toBe(true);
+      const expected=mode==='automático'?{phase:'COMPLETADO',accepted:1}:{phase:'DETENIDO',accepted:0};
+      await vi.waitFor(()=>expect(replies.some(reply=>reply.value?.automation?.phase===expected.phase &&
+        reply.value.automation.accepted===expected.accepted)).toBe(true));
+      expect(adapterCalls('automationNext')).toHaveLength(0);
+    } else {
+      const applied=await command('applyTools',{proposalId:read.value.proposal.id});
+      expect(applied.ok,applied.error).toBe(mode==='completo');
+      if(mode==='sin permiso')expect(applied.error).toMatch(/permiso de depuración/);
+      if(mode==='sin clic')expect(applied.error).toMatch(/no confirmó todos sus pasos/);
+    }
     const mouse=nativeCommand.mock.calls.filter(call=>call[1]==='Input.dispatchMouseEvent').map(call=>call[2]);
     const expectedEvents=['mouseMoved','mousePressed'];
-    if(mode==='completo')expectedEvents.push('mouseReleased');
+    const released=mode==='completo'||automatic;
+    if(released)expectedEvents.push('mouseReleased');
     const expectsMouse=mode!=='sin permiso' && mode!=='sin clic';
     expect(mouse.map(event=>event.type)).toEqual(expectsMouse?expectedEvents:[]);
     expect(mouse.every(event=>event.x===80 && event.y===45)).toBe(true);
     const targetPhases=adapterCalls('paletteTarget').map(call=>call[1].afterPress);
-    expect(targetPhases).toEqual(expectsMouse?(mode==='completo'?[false,false,true]:[false,false]):[]);
-    if(mode==='sin permiso')expect(applied.error).toMatch(/permiso de depuración/);
-    if(mode==='sin clic')expect(applied.error).toMatch(/no confirmó todos sus pasos/);
+    expect(targetPhases).toEqual(expectsMouse?(released?[false,false,true]:[false,false]):[]);
     expect(nativeCommand.mock.calls.filter(call=>call[2]?.type==='keyDown').map(call=>call[2].key)).toEqual(mode==='sin permiso'?[]:['2']);
-    expect(adapterCalls('applyToolPlan')).toHaveLength(mode==='sin permiso'?0:1);
+    expect(adapterCalls(submitType)).toHaveLength(mode==='sin permiso'?0:1);
     expect(adapterCalls('automationSubmit')).toHaveLength(0);
   } finally {
     closed?.();

@@ -64,6 +64,14 @@ export async function applyPalettePlan(document: Document, fingerprint: string, 
   signal: AbortSignal, authorize: () => Promise<void>,
   digits: (value: string, guard: () => Promise<void>) => Promise<void>, expectedPalette: Palette,
   click: (locate: PaletteTarget) => Promise<void>) {
+  const {display}=await preparePalettePlan(document,fingerprint,rawPlan,signal,authorize,digits,expectedPalette,click);
+  return {written: true, display};
+}
+
+export async function preparePalettePlan(document: Document, fingerprint: string, rawPlan: PaletteStep[],
+  signal: AbortSignal, authorize: () => Promise<void>,
+  digits: (value: string, guard: () => Promise<void>) => Promise<void>, expectedPalette: Palette,
+  click: (locate: PaletteTarget) => Promise<void>) {
   signal.throwIfAborted();
   const plan = palettePlanSchema.parse(rawPlan);
   const initial = collectPalette(document);
@@ -141,7 +149,10 @@ export async function applyPalettePlan(document: Document, fingerprint: string, 
     }
   }
   await authorize();
-  check();
-  if (readFlatAnswer(root) !== expected) throw Error('La respuesta visible cambió antes de confirmar la escritura.');
-  return {written: true, display: expected};
+  const confirm=()=>{
+    check();
+    if (readFlatAnswer(root) !== expected) throw Error('La respuesta visible cambió antes de confirmar la escritura.');
+  };
+  confirm();
+  return {display: expected, confirm};
 }

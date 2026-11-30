@@ -84,25 +84,34 @@ if(!window.__mathAssistantLoaded) {
       if(busy) throw Error('Ya hay una operación en curso');
       busy=true;
       try {
-        if(message.type==='applyToolPlan' && !simulatorURL(location.href)) {
-          const writeId=message.nativeWriteId;
+        if((message.type==='applyToolPlan' || message.type==='automationSubmitPalette') && !simulatorURL(location.href)) {
+          const automated=message.type==='automationSubmitPalette';
+          const writeId=message.nativeWriteId,runId=message.runId;
+          if(automated && (!automationId || runId!==automationId))throw Error('Recorrido detenido o reemplazado.');
           if(typeof writeId!=='string' || typeof message.fingerprint!=='string')throw Error('Plan sin autorización de escritura.');
-          const plan=palettePlanSchema.parse(message.plan),typeDigits=nativeWriter(writeId)!;
+          const plan=palettePlanSchema.parse(message.plan),palette=paletteSchema.parse(message.palette),typeDigits=nativeWriter(writeId)!;
           let step=0;
           assistAbort=new AbortController();
-          return await applyPalettePlan(document,message.fingerprint,plan,assistAbort.signal,
-            async()=>{await rpc('paletteCheck',{writeId,step:step++});},
-            async(value,guard)=>{
-              const action=plan[step-1];
-              if(!action || !('digits' in action) || value!==action.digits)throw Error('Los dígitos cambiaron durante la ejecución del plan.');
-              await typeDigits(guard);
-            },paletteSchema.parse(message.palette),async locate=>{
-              const stepIndex=step-1,action=plan[stepIndex];
-              if(!action || !('tool' in action))throw Error('No se autorizó un clic de herramienta en este paso.');
-              paletteTarget={id:writeId,step:stepIndex,locate};
-              try {await rpc('paletteClick',{writeId,step:stepIndex});}
-              finally {paletteTarget=undefined;}
+          const authorize=async()=>{await rpc('paletteCheck',{writeId,step:step++});};
+          const digits=async(value:string,guard:()=>Promise<void>)=>{
+            const action=plan[step-1];
+            if(!action || !('digits' in action) || value!==action.digits)throw Error('Los dígitos cambiaron durante la ejecución del plan.');
+            await typeDigits(guard);
+          };
+          const click=async(locate:PaletteTarget)=>{
+            const stepIndex=step-1,action=plan[stepIndex];
+            if(!action || !('tool' in action))throw Error('No se autorizó un clic de herramienta en este paso.');
+            paletteTarget={id:writeId,step:stepIndex,locate};
+            try {await rpc('paletteClick',{writeId,step:stepIndex});}
+            finally {paletteTarget=undefined;}
+          };
+          const args=[message.fingerprint,plan,assistAbort.signal,authorize,digits,palette,click] as const;
+          if(automated) {
+            return await submission.submitPalette(...args,async()=>{
+              await rpc('paletteSubmitCheck',{writeId,runId});
             });
+          }
+          return await applyPalettePlan(document,...args);
         }
         if((message.type==='drawParabola' || message.type==='automationSubmitParabola') && !simulatorURL(location.href)) {
           if(message.type==='automationSubmitParabola' && (!automationId || message.runId!==automationId)) {

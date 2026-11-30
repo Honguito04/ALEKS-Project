@@ -309,13 +309,17 @@ export class WebBridge {
     await this.session(c);const t=await this.bound(c,epoch);
     if(c.driving || c.run?.view.active || this.deps.legacyBusy(t.id))throw Error('Ya hay una operación en la pestaña.');
     await this.deps.focus(t.id);this.assert(c,epoch);
-    const context=await this.read(c,epoch);
+    const includeImage=command.includeImage===true;
+    const context=await this.read(c,epoch,includeImage);
     if(context.fingerprint!==command.fingerprint)throw Error('El ejercicio cambió. Vuelve a leerlo antes de autorizar.');
     const seed=command.proposalId?c.proposal:undefined;
     if(command.proposalId && (!seed || seed.id!==command.proposalId || seed.context.fingerprint!==context.fingerprint))throw Error('La propuesta dejó de estar vigente.');
-    const includeImage=command.includeImage===true;
     if(includeImage!==Boolean(seed?.result.visual))throw Error('Vuelve a leer la actividad con el modo de captura seleccionado antes de autorizar.');
-    const visualBlocker=visualAutomationBlocker(seed);
+    const palettePlan=applicablePalettePlan(seed);
+    if(palettePlan && JSON.stringify(context.palette)!==JSON.stringify(seed?.context.palette)) {
+      throw Error('Cambió la barra de herramientas. Vuelve a leer la actividad antes de autorizar.');
+    }
+    const visualBlocker=palettePlan?undefined:visualAutomationBlocker(seed);
     if(visualBlocker)throw Error(visualBlocker);
     if(context.choice) {
       if(!choiceAvailable(context) || !selectedChoiceKeys(seed))throw Error('Consulta una vista previa vigente con las opciones sin marcar antes de autorizar.');
@@ -350,6 +354,7 @@ export class WebBridge {
         const points=drawableParabola(proposal);
         const choiceKeys=selectedChoiceKeys(proposal);
         const quadratic=proposal.context.can_fill_quadratic && provedQuadratic(proposal);
+        const palettePlan=applicablePalettePlan(proposal);
         if(proposal.context.choice && !choiceKeys)throw Error('La propuesta no identifica una selección compatible.');
         if(proposal.context.power_control && !quadratic)throw Error(fillBlockerMessages.quadratic_answer);
         const key=await submissionKey(proposal.context);
@@ -359,6 +364,8 @@ export class WebBridge {
         ledger.add(key);this.submitted.set(t.id,ledger);
         await save(run.view);await ensure();
         const {fingerprint}=proposal.context;
+        if(palettePlan)return this.deps.deliver(t.id,'automationSubmitPalette',
+          {fingerprint,plan:palettePlan,palette:proposal.context.palette,runId:run.view.id},current);
         if(quadratic)return this.deps.deliver(t.id,'automationSubmitQuadratic',{fingerprint,value:quadratic,runId:run.view.id},current);
         if(choiceKeys)return this.deps.deliver(t.id,'automationSubmitChoice',{fingerprint,keys:choiceKeys,runId:run.view.id},current);
         return points

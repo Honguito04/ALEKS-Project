@@ -12,6 +12,9 @@ import { emptyParabolaContext,type PlotPoint } from './parabola-answer';
 import { inspectAleksChoice,markAleksChoice } from './aleks-choice';
 import { choiceAvailable,choiceIdentity } from './choice-answer';
 import { numericAnswerTable } from './aleks-numeric-table';
+import { preparePalettePlan } from './aleks-palette';
+import type { Palette,PaletteStep } from './palette-plan';
+import type { PaletteTarget } from './native-keyboard';
 
 const SUBMITS=[
   ['button#smt_bottomnav_button_input_checkAnswer.checkAnswer[type="button"]','Verificar'],
@@ -129,6 +132,13 @@ export class AleksSubmission {
     return this.verify(signal,async()=>({
       confirm:await fillQuadraticAnswer(this.document,fingerprint,value,signal,nativeInput)
     }),{authorize});
+  }
+  submitPalette(fingerprint:string,plan:PaletteStep[],signal:AbortSignal,authorize:()=>Promise<void>,
+    digits:(value:string,guard:()=>Promise<void>)=>Promise<void>,palette:Palette,
+    click:(locate:PaletteTarget)=>Promise<void>,authorizeSubmit:()=>Promise<void>) {
+    return this.verify(signal,
+      ()=>preparePalettePlan(this.document,fingerprint,plan,signal,authorize,digits,palette,click),
+      {authorize:authorizeSubmit});
   }
   submitParabola(fingerprint:string,points:PlotPoint[],signal:AbortSignal,click:GraphClick,authorize:()=>Promise<void>) {
     return this.verify(signal,async promptFingerprint=>{
@@ -253,7 +263,7 @@ export class AleksSubmission {
             }
             if(newPrompt) {
               const editor=inspectAleksEditor(this.document);
-              if(emptyParabolaContext(context)) {this.phase='idle';return;}
+              if(emptyParabolaContext(context) || context.can_fill_quadratic) {this.phase='idle';return;}
               if((context.can_fill_integer || context.can_fill_fraction) && answerRoots(this.document).every(root=>inspectEditorRoot(root).readback.status==='empty')) {this.phase='idle';return;}
               if(editor.singleEditor.status==='observed' && editor.singleEditor.readback.status==='empty' && !editor.resultMarker.positiveMessageCount && !editor.nextControl.count && !editor.nextTopicControl.count) {
                 // Un nuevo ejercicio visual también puede terminar el avance. El

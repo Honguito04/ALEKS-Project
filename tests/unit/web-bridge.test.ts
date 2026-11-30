@@ -347,6 +347,53 @@ it.each(['match','changed-inventory','wrong-value'])('aplica una sola vez un sí
   else expect(deps.deliver).not.toHaveBeenCalled();
 });
 
+it.each(['correcta','sin confirmación','barra cambiada'])('verifica el plan de herramientas y condiciona el avance (%s)',async mode=>{
+  const palette=[{key:'tool_1',label:'Infinito'}],plan=[{tool:'tool_1',insert:'∞'}];
+  const nextFingerprint='b'.repeat(64);
+  let advanced=false,inventory=palette;
+  vi.mocked(deps.send).mockImplementation(async(_id,type)=>{
+    if(type==='automationNext')advanced=true;
+    if(type==='assistContext')return advanced?{...context,fingerprint:nextFingerprint}:{...context,palette:inventory};
+    return {};
+  });
+  vi.mocked(deps.deliver).mockImplementation(async()=>({status:mode==='sin confirmación'?'unknown':'accepted'}));
+  const original=fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async(url:string,init?:RequestInit)=>{
+    const response=await original(url,init);
+    if(!url.includes('/jobs/') || init?.method!=='GET')return response;
+    const body=await response.json();
+    body.result.visual=advanced?numericObservation:{...numericObservation,family:'unsupported',field_count:0,plan};
+    if(!advanced)body.result.proposal.answers[0].value='∞';
+    return Response.json(body);
+  });
+  const p=await connect();
+  const read=await p.request('read',{includeImage:true});
+  expect(read.ok,read.error).toBe(true);
+  if(mode==='barra cambiada')inventory=[{key:'tool_1',label:'Pi'}];
+  const started=await p.request('start',{fingerprint,limits:{...limits,maxExercises:2},
+    nativeKeyboard:true,includeImage:true,proposalId:read.value.proposal.id});
+  if(mode==='barra cambiada') {
+    expect(started).toMatchObject({ok:false,error:expect.stringContaining('barra de herramientas')});
+    expect(deps.deliver).not.toHaveBeenCalled();
+    return;
+  }
+  expect(started.ok,started.error).toBe(true);
+  const runId=started.value.automation.id;
+  await vi.waitFor(()=>expect(p.replies.some(reply=>reply.value?.automation?.phase===
+    (mode==='correcta'?'COMPLETADO':'DETENIDO'))).toBe(true));
+  expect(deps.deliver).toHaveBeenNthCalledWith(1,7,'automationSubmitPalette',
+    {fingerprint,plan,palette,runId},expect.any(Function));
+  if(mode==='correcta') {
+    expect(deps.deliver).toHaveBeenNthCalledWith(2,7,'automationSubmit',
+      {fingerprint:nextFingerprint,value:'12',runId},expect.any(Function));
+    expect(capture).toHaveBeenCalledTimes(2);
+  } else {
+    expect(deps.deliver).toHaveBeenCalledTimes(1);
+    expect(advanced).toBe(false);
+    expect(capture).toHaveBeenCalledTimes(1);
+  }
+});
+
 it('solo captura con consentimiento y reutiliza la vista previa visual al iniciar',async()=>{
   useVisual();
   const p=await connect();

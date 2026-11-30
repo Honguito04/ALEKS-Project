@@ -59,6 +59,7 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
         : choice ? { status:'recognized', family:'choice', field_count:0, option_count:3, tools:[] }
         : graph ? { status:'recognized', family:'graph', field_count:0, option_count:0, tools:['pencil','curve'] }
         : quadratic ? { status:'recognized', family:'quadratic', field_count:1, option_count:0, tools:['exponent'] }
+        : toolPlan ? { status:'recognized', family:'unsupported', field_count:0, option_count:0, tools:[] }
         : blocked ? { status:'uncertain', family:'unknown', field_count:0, option_count:0, tools:[] }
         : { status:'recognized', family:'numeric', field_count:fields, option_count:0, tools:decimal?['cm2']:[] };
       return { ...proposal, result:{ ...proposal.result, visual:{
@@ -235,6 +236,24 @@ test('muestra el uso de una herramienta descubierta y permite aplicar la propues
   await expect(apply).toHaveCount(0);
   const commands = await page.evaluate(() => (window as any).bridgeMock.commands.filter((message:any)=>message.command==='applyTools' || message.command==='start'));
   expect(commands).toEqual([{command:'applyTools',requestId:expect.any(String),proposalId:'00000000-0000-4000-8000-000000000021'}]);
+});
+
+test('autoriza una propuesta con herramientas para escribir, verificar y avanzar', async ({ page }) => {
+  await prepare(page, { toolPlan:true });
+  await bindRead(page);
+  await page.getByRole('checkbox', { name:'Usar capturas automáticas de ALEKS' }).check();
+  await page.getByRole('button', { name:'Leer actividad ALEKS' }).click();
+  const start = page.getByRole('button', { name:'Autorizar e iniciar recorrido' });
+  await expect(page.getByRole('button', { name:'Aplicar pasos en ALEKS' })).toBeEnabled();
+  await expect(start).toBeDisabled();
+  await page.getByRole('spinbutton', { name:'Máximo de ejercicios' }).fill('2');
+  await page.getByRole('checkbox', { name:/Autorizo usar las herramientas de ALEKS con el depurador de Chrome, verificar y avanzar/ }).check();
+  await expect(start).toBeEnabled();
+  await start.click();
+  const commands = await page.evaluate(() => (window as any).bridgeMock.commands.filter((message:any) => ['applyTools', 'start'].includes(message.command)));
+  expect(commands).toMatchObject([{command:'start', proposalId:'00000000-0000-4000-8000-000000000021',
+    fingerprint:'a'.repeat(64), includeImage:true, nativeKeyboard:true, limits:{maxExercises:2}}]);
+  await expect(page.getByRole('heading', { name:'Estado: LISTO' })).toBeVisible();
 });
 
 test('una captura que no coincide con el editor solo deja la propuesta para revisión', async ({ page }) => {

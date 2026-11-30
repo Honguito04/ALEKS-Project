@@ -31,7 +31,7 @@ function cancelNative(id:number) {
   nativePlots.get(id)?.abort.abort();
   choiceWrites.delete(id);
 }
-type PaletteProgress={steps:PaletteStep[];checks:number;pending?:'digits'|'click'};
+type PaletteProgress={steps:PaletteStep[];checks:number;runId?:string;pending?:'digits'|'click'};
 type NativeWrite={id:string;url:string;values:string[];index:number;used:boolean;abort:AbortController;current:()=>boolean;
   documentId?:string;format?:'quadratic';checkedForSubmit?:boolean;
   palette?:PaletteProgress};
@@ -74,7 +74,7 @@ async function deliverParabola(id:number,type:'drawParabola'|'automationSubmitPa
 async function deliverAnswer(id:number,type:string,data:Record<string,unknown>,current=()=>true) {
   if(type==='drawParabola' || type==='automationSubmitParabola')return deliverParabola(id,type,data,current);
   if(type==='automationSubmitChoice')return deliverChoice(id,data,current);
-  if(type==='applyToolPlan')return deliverToolPlan(id,data,current);
+  if(type==='applyToolPlan' || type==='automationSubmitPalette')return deliverToolPlan(id,type,data,current);
   const quadratic=type==='automationSubmitQuadratic';
   const documentId=quadratic?aleksDocuments.get(id):undefined;
   if(quadratic && (!documentId || !webBridge?.ownsTab(id) || typeof data.value!=='string')) {
@@ -109,29 +109,41 @@ async function deliverAnswer(id:number,type:string,data:Record<string,unknown>,c
   }
   finally {write.abort.abort();if(nativeWrites.get(id)===write)nativeWrites.delete(id);}
 }
-async function deliverToolPlan(id:number,data:Record<string,unknown>,current:()=>boolean) {
+async function deliverToolPlan(id:number,type:'applyToolPlan'|'automationSubmitPalette',data:Record<string,unknown>,current:()=>boolean) {
   const plan=palettePlanSchema.parse(data.plan);
   const inventory=paletteSchema.parse(data.palette);
+  const runId=typeof data.runId==='string'?data.runId:undefined;
+  const automated=type==='automationSubmitPalette';
   const t=await tab(id),documentId=aleksDocuments.get(id);
   if(!documentId || !webBridge?.ownsTab(id) || !ALEKS_ORIGINS.includes(new URL(t.url).origin) ||
     typeof data.fingerprint!=='string' || !/^[a-f0-9]{64}$/u.test(data.fingerprint))throw Error('Plan sin actividad vinculada.');
-  if(nativeWrites.has(id) || nativePlots.has(id) || choiceWrites.has(id) || !current())throw Error('Hay otra operación de entrada o el plan se detuvo.');
-  const palette:PaletteProgress={steps:plan,checks:0};
+  if(automated && (!runId || !nativeTabs.has(id)))throw Error('El plan no corresponde a un recorrido autorizado.');
+  const allowed=()=>current() && (!automated || nativeTabs.has(id));
+  if(nativeWrites.has(id) || nativePlots.has(id) || choiceWrites.has(id) || !allowed())throw Error('Hay otra operación de entrada o el plan se detuvo.');
+  const palette:PaletteProgress={steps:plan,checks:0,runId:automated?runId:undefined};
   const write:NativeWrite={id:crypto.randomUUID(),url:t.url,documentId,values:plan.flatMap(step=>'digits' in step?[step.digits]:[]),
     index:0,used:false,abort:new AbortController(),palette,
-    current:()=>current() && !write.abort.signal.aborted && nativeWrites.get(id)===write && aleksDocuments.get(id)===documentId};
+    current:()=>allowed() && !write.abort.signal.aborted && nativeWrites.get(id)===write && aleksDocuments.get(id)===documentId};
   nativeWrites.set(id,write);
   try {
     await checkNativeTab(id,t.url,write.current);
-    const result=await send(id,'applyToolPlan',{fingerprint:data.fingerprint,plan,palette:inventory,nativeWriteId:write.id},write.current,documentId);
+    const result=await send(id,type,{fingerprint:data.fingerprint,plan,palette:inventory,nativeWriteId:write.id,
+      ...(automated?{runId}:{})},write.current,documentId);
+    if(!write.current() || !completedToolPlan(write,palette))throw Error('El plan no confirmó todos sus pasos y la respuesta visible.');
+    if(automated) {
+      if(!write.checkedForSubmit || result?.status!=='accepted')throw Error('ALEKS no confirmó la entrega del plan.');
+      return {status:'accepted'};
+    }
     const expected=plan.map(step=>'digits' in step?step.digits:step.insert).join('');
-    if(!write.current() || palette.pending || palette.checks!==plan.length+1 || write.index!==write.values.length ||
-      result?.written!==true || result.display!==expected)throw Error('El plan no confirmó todos sus pasos y la respuesta visible.');
+    if(result?.written!==true || result.display!==expected)throw Error('El plan no confirmó la respuesta visible.');
     return {written:true,display:expected};
   } finally {
     write.abort.abort();
     if(nativeWrites.get(id)===write)nativeWrites.delete(id);
   }
+}
+function completedToolPlan(write:NativeWrite,palette:PaletteProgress) {
+  return !palette.pending && palette.checks===palette.steps.length+1 && write.index===write.values.length;
 }
 async function deliverChoice(id:number,data:Record<string,unknown>,current:()=>boolean) {
   const keys=assistChoiceKeysSchema.parse(data.keys),t=await tab(id),documentId=aleksDocuments.get(id);
@@ -239,7 +251,7 @@ async function send(id:number,type:string,data:Record<string,unknown>={},isCurre
     ? chrome.tabs.sendMessage(id,message,{documentId})
     : chrome.tabs.sendMessage(id,message);
   // Read-only handshake before a write: an old adapter must never receive it.
-  if(!simulatorURL(t.url) && ['assistFill','automationReset','automationSubmit','automationNext','drawParabola','automationSubmitParabola','automationSubmitChoice','automationSubmitQuadratic','applyToolPlan'].includes(type)) {
+  if(!simulatorURL(t.url) && ['assistFill','automationReset','automationSubmit','automationNext','drawParabola','automationSubmitParabola','automationSubmitChoice','automationSubmitQuadratic','applyToolPlan','automationSubmitPalette'].includes(type)) {
     const version=await sendToAdapter({scope:'adapter',type:'writerVersion'}).catch(()=>undefined);
     if(version?.writerVersion!==WRITER_VERSION)throw Error(`La pestaña ALEKS conserva un adaptador antiguo. Recarga ALEKS para cargar la versión ${WRITER_VERSION} y vuelve a leer el ejercicio.`);
     if(!isCurrent())throw Error('Recorrido detenido.');
@@ -557,7 +569,7 @@ async function handleContent(m:Record<string,unknown>,sender:chrome.runtime.Mess
     plot.busy=false;
     return true;
   }
-  if(m.type==='nativeType' || m.type==='nativeQuadraticCheck' || m.type==='paletteCheck' || m.type==='paletteClick') {
+  if(m.type==='nativeType' || m.type==='nativeQuadraticCheck' || m.type==='paletteCheck' || m.type==='paletteClick' || m.type==='paletteSubmitCheck') {
     const write=nativeWrites.get(t.id);
     const origin=new URL(t.url).origin;
     if(!write || write.used || m.writeId!==write.id || (!write.palette && !nativeTabs.has(t.id)) || t.url!==write.url ||
@@ -599,6 +611,18 @@ async function handleContent(m:Record<string,unknown>,sender:chrome.runtime.Mess
       } catch(error) {
         write.abort.abort();
         throw error;
+      } finally {write.used=false;}
+    }
+    if(m.type==='paletteSubmitCheck') {
+      const palette=write.palette;
+      if(!palette?.runId || palette.runId!==m.runId || write.checkedForSubmit || !completedToolPlan(write,palette)) {
+        throw Error('El plan ejecutado no está preparado para verificar.');
+      }
+      write.used=true;
+      try {
+        await check();
+        write.checkedForSubmit=true;
+        return true;
       } finally {write.used=false;}
     }
     if(m.type==='nativeQuadraticCheck') {

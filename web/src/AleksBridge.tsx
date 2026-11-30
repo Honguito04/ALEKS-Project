@@ -248,7 +248,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   }
   if (includeImage && !visual && !blockers.length) blockers.push('Lee la actividad con capturas automáticas antes de autorizar.');
   const canRun = (choice ? canSelect : graphing ? canDraw : power ? canWriteQuadratic : eligible) && blockers.length === 0;
-  const useNativeControls = Boolean(graphing || choice) || nativeKeyboard;
+  const useNativeControls = Boolean(graphing || choice || palettePlan) || nativeKeyboard;
   const format = choice ? `${choice.options.length} opciones · ${choice.mode === 'single' ? 'selección única' : 'selección múltiple'}`
     : graphing ? (readyGraph ? 'Cuadrícula vacía compatible con el trazado' : 'Cuadrícula ocupada o incompatible con el trazado')
     : power ? 'Expresión cuadrática'
@@ -357,15 +357,17 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
         <button className="primary" disabled={Boolean(busy) || running || selected !== String(snapshot?.tab?.id)} aria-describedby="bridge-apply-help"
           onClick={() => void perform('applyTools', { proposalId: proposal.id })}>Aplicar pasos en ALEKS</button>
       </section>}
-      <div className="bridge-authorization"><h3>Autoriza un recorrido limitado</h3><p className="field-help">{choice ? 'El recorrido marca las opciones propuestas y comprueba la selección completa antes de verificar.' : graphing ? 'El recorrido usa la vista previa comprobada para marcar los cinco puntos, dibujar la curva y verificar tras comprobar ambos.' : power ? 'El recorrido comprueba la función completa y su exponente en el recuadro de ALEKS antes de verificar.' : 'El recorrido admite recuadros numéricos, grupos de opciones reconocidos, parábolas y funciones cuadráticas compatibles.'}</p>
+      <div className="bridge-authorization"><h3>Autoriza un recorrido limitado</h3>
+        <p className="field-help">{palettePlan ? 'El recorrido usa los controles nativos de Chrome para aplicar los pasos, comprueba la respuesta, verifica y avanza cuando ALEKS confirma «Correcta».' : choice ? 'El recorrido marca las opciones propuestas y comprueba la selección completa antes de verificar.' : graphing ? 'El recorrido usa la vista previa comprobada para marcar los cinco puntos, dibujar la curva y verificar tras comprobar ambos.' : power ? 'El recorrido comprueba la función completa y su exponente en el recuadro de ALEKS antes de verificar.' : 'El recorrido admite recuadros numéricos, grupos de opciones reconocidos, parábolas, cuadráticas y pasos con herramientas compatibles.'}</p>
         <fieldset disabled={Boolean(busy) || running} className="bridge-limits">{([
           ['maxExercises', 'Máximo de ejercicios', 100], ['maxMinutes', 'Máximo de minutos', 120], ['maxAICalls', 'Máximo de llamadas IA', 100],
         ] as const).map(([key, label, max]) => <div key={key}><label htmlFor={`bridge-${key}`}>{label}</label><input id={`bridge-${key}`} type="number" min="1" max={max} step="1" value={limits[key]} onChange={event => { setLimits(previous => ({ ...previous, [key]: event.target.value })); setAuthorized(false); }} /></div>)}</fieldset>
-        {!graphing && !choice && <label className="check-label"><input type="checkbox" checked={nativeKeyboard} disabled={Boolean(busy) || running} onChange={event => { setNativeKeyboard(event.target.checked); setAuthorized(false); }} />Usar teclado de Chrome en la pestaña vinculada</label>}
+        {!graphing && !choice && !palettePlan && <label className="check-label"><input type="checkbox" checked={nativeKeyboard} disabled={Boolean(busy) || running} onChange={event => { setNativeKeyboard(event.target.checked); setAuthorized(false); }} />Usar teclado de Chrome en la pestaña vinculada</label>}
         {!startDiagnosis && blockers.length > 0 && <p id="bridge-fill-blockers" className="result-caution">{blockers.join(' ')} {context?.choice_diagnostic?.reason}</p>}
         {(unsupported || (context && startDiagnosis)) && <button className="inline-button" onClick={() => void copyDiagnostic()}>Copiar diagnóstico de controles</button>}
         <label className="check-label"><input type="checkbox" aria-describedby={startDiagnosis ? 'bridge-start-diagnosis' : blockers.length ? 'bridge-fill-blockers' : undefined} checked={authorized} disabled={!snapshot?.tab || Boolean(busy) || running} onChange={event => { setStartDiagnosis(''); setAuthorized(event.target.checked); }} />
-          {choice ? 'Autorizo seleccionar opciones, verificar y avanzar en la pestaña vinculada con estos límites'
+          {palettePlan ? 'Autorizo usar las herramientas de ALEKS con el depurador de Chrome, verificar y avanzar en la pestaña vinculada con estos límites'
+            : choice ? 'Autorizo seleccionar opciones, verificar y avanzar en la pestaña vinculada con estos límites'
             : graphing ? 'Autorizo dibujar, verificar y avanzar en la pestaña vinculada con los controles nativos de Chrome y estos límites'
             : 'Autorizo escribir, verificar y avanzar en la pestaña vinculada con estos límites'}
         </label>

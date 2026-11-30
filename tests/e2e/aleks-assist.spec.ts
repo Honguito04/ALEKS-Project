@@ -4,6 +4,7 @@ import { build } from 'esbuild';
 declare global {
   interface Window {
     paletteMouse: (action: 'move' | 'down' | 'up', x: number, y: number) => Promise<void>;
+    clickPaletteTool: (x:number,y:number)=>Promise<void>;
   }
 }
 let fixture:string,bundle:string;
@@ -243,6 +244,92 @@ for (const mode of ['expected', 'insert-on-press', 'wrong-glyph', 'replaced-butt
       expect(result).toMatchObject({display:'',authorization:1,typed:0,error:expect.stringMatching(/se detuvo|resultado esperado|cubierta/iu)});
       expect(result.trustedClicks).toBe(mode === 'wrong-glyph' || mode === 'focus-lost' ? 1 : 0);
       if (mode === 'focus-lost') expect(result.otherFocused).toBe(true);
+    }
+  });
+}
+for (const mode of ['accepted','accepted-quadratic','rejected','changed-before-verify','focus-before-verify','cancelled-before-verify'] as const) {
+  test(`verifica y avanza la respuesta de la paleta con evidencia vigente (${mode})`,async({page})=>{
+    await page.exposeFunction('clickPaletteTool',async(x:number,y:number)=>page.mouse.click(x,y));
+    const outcome=await page.evaluate(async mode=>{
+      const menu=document.querySelector('.aleks-editor-menu')!;
+      const tree=document.querySelector('.ansed_tree')!;
+      const prompt=document.querySelector('#algoPrompt')!;
+      const verify=document.querySelector<HTMLButtonElement>('button.checkAnswer')!;
+      const tool=document.createElement('button');
+      tool.id='menubar_undefined_0_ansed_infinity';
+      tool.setAttribute('aria-label','Infinito');
+      tool.textContent='∞';
+      menu.append(tool);
+      tool.onclick=event=>{
+        if(event.isTrusted)tree.innerHTML='<span class="AnsedObject" style="position:absolute;left:2px;top:3px;height:20px;width:12px">∞</span>';
+      };
+      let verified=0,advanced=0,response='';
+      verify.onclick=()=>{
+        verified++;
+        response=tree.textContent || '';
+        verify.hidden=true;
+        const feedback=document.createElement('div');
+        feedback.id='result_feedback_alert';
+        feedback.setAttribute('aria-live','polite');
+        const message=document.createElement('div');
+        message.style.cssText='display:inline-block;color:rgb(57,108,41)';
+        message.textContent=mode==='rejected'?'Incorrecta':'Correcta';
+        feedback.append(message);
+        document.body.append(feedback);
+        const next=document.createElement('button');
+        next.type='button';
+        next.id='smt_bottomnav_button_input_learningCorrect';
+        next.className='learningCorrect';
+        next.innerHTML='<div class="textContent">Siguiente</div>';
+        next.onclick=()=>{
+          advanced++;
+          tree.replaceChildren();
+          if(mode==='accepted-quadratic') {
+            prompt.textContent='Escribir una función cuadrática f cuyos ceros sean −5 y −2.';
+            document.querySelector('input.ansed_input')!.setAttribute('aria-label','f(x) =');
+            menu.insertAdjacentHTML('beforeend','<button aria-label="Exponent">Potencia</button>');
+          } else prompt.textContent='Calcula el doble de tres.';
+          feedback.remove();
+          next.remove();
+          verify.hidden=false;
+        };
+        document.body.append(next);
+      };
+
+      const context=await window.assistContext(document,true),operation=new AbortController();
+      const submission=new window.AleksSubmission(document,800);
+      let finalChecks=0;
+      const attempt=()=>submission.submitPalette(context.fingerprint,[{tool:'tool_1',insert:'∞'}],operation.signal,
+        async()=>{},async()=>{throw Error('Esta propuesta solo usa la paleta.');},context.palette!,
+        async locate=>{
+          const position=await locate(false);
+          if(!position)throw Error('Falta el objetivo de la paleta.');
+          await window.clickPaletteTool(...position);
+        },async()=>{
+          finalChecks++;
+          if(mode==='changed-before-verify')tree.firstElementChild!.textContent='π';
+          if(mode==='focus-before-verify')menu.querySelector<HTMLButtonElement>('[aria-label="Undo"]')!.focus();
+          if(mode==='cancelled-before-verify')operation.abort();
+        });
+      const capture=async(work:()=>Promise<unknown>)=>{
+        try {await work();return '';}
+        catch(error) {return (error as Error).message;}
+      };
+      const submissionError=await capture(attempt);
+      const repeatError=await capture(attempt);
+      const advanceError=await capture(()=>submission.next(operation.signal));
+      const quadraticReady=mode==='accepted-quadratic' && (await window.assistContext(document)).can_fill_quadratic;
+      return {verified,advanced,response,finalChecks,submissionError,advanceError,repeatError,quadraticReady};
+    },mode);
+    expect(outcome.finalChecks).toBe(1);
+    expect(outcome.repeatError).toContain('ya fue iniciada');
+    if(mode==='accepted' || mode==='accepted-quadratic') {
+      expect(outcome).toMatchObject({verified:1,advanced:1,response:'∞',submissionError:'',advanceError:'',quadraticReady:mode==='accepted-quadratic'});
+    }
+    else if(mode==='rejected')expect(outcome).toMatchObject({verified:1,advanced:0,submissionError:expect.stringContaining('ALEKS rechazó')});
+    else {
+      expect(outcome).toMatchObject({verified:0,advanced:0});
+      expect(outcome.submissionError).toMatch(/cambió|abort/i);
     }
   });
 }
