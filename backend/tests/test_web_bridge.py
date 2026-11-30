@@ -125,6 +125,22 @@ def test_bridge_previews_choice_using_option_ids_even_for_known_math(bridge_clie
     assert len(gemini_calls) == 1
 
 
+def test_bridge_exposes_visual_recognition_without_action_parameters(bridge_client, gemini_calls, monkeypatch):
+    controls = {"status": "recognized", "family": "numeric", "field_count": 1, "option_count": 0,
+                "tools": ["fraction"]}
+    monkeypatch.setitem(PROPOSAL, "visual", controls)
+    register(bridge_client)
+    token = issue(bridge_client)["token"]
+    response = bridge_client.post("/web-api/bridge/jobs", headers=extension_headers(token),
+                                  json={"context": CONTEXT, "image": "data:image/jpeg;base64,/9j//9k=",
+                                        "recognize_controls": True})
+    assert response.status_code == 202
+    job = outcome(bridge_client, token, response.json()["id"])
+    assert job["result"]["visual"] == controls and job["result"]["provider_calls"] == 1
+    assert set(job["result"]["proposal"]) == {"status", "answers", "explanation", "missing_information"}
+    assert len(gemini_calls) == 1
+
+
 @pytest.mark.parametrize("a,b,expected_a,expected_b", [
     ("mayor que 9", "divisible entre 2 o 6 (o ambos)", "1/6", "1/2"),
     ("mayor que 9", "divisible entre 2 o 3 (o ambos)", "1/6", "2/3"),

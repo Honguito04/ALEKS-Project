@@ -1,11 +1,13 @@
 import { WRITER_VERSION,UPDATE_WRITER_MESSAGE } from './writer-version';
 import { z } from 'zod';
-import { ALEKS_ORIGINS,assistContextSchema,assistResultSchema,type AssistContext,type AssistView } from './shared';
+import { ALEKS_ORIGINS,assistContextSchema,assistProviderCalls,assistResultSchema,type AssistContext,type AssistView } from './shared';
 import { AleksAutomation,automationLimitsSchema,type AutomationView } from './aleks-automation';
-import { answerPayload,captureFillPolicy,fillBlockerMessages } from './assist-readiness';
+import { answerPayload,fillBlockerMessages } from './assist-readiness';
 import { provedQuadratic } from './quadratic-answer';
 import { drawableParabola,emptyParabolaContext } from './parabola-answer';
 import { choiceAvailable,choiceIdentity,selectedChoiceKeys } from './choice-answer';
+import { captureAleksImage } from './aleks-visual-capture';
+import { visualAutomationBlocker } from './aleks-visual';
 
 declare const __BRIDGE_WEB_ORIGIN__:string;
 export const BRIDGE_WEB_ORIGIN=typeof __BRIDGE_WEB_ORIGIN__==='string'?__BRIDGE_WEB_ORIGIN__:'';
@@ -15,11 +17,11 @@ export const bridgeCommandSchema=z.discriminatedUnion('command',[
   z.object({...base,command:z.literal('connect'),writerVersion:z.string().max(40).optional(),token:z.string().regex(/^[A-Za-z0-9_-]{43}$/)}).strict(),
   z.object({...base,command:z.literal('list')}).strict(),
   z.object({...base,command:z.literal('bind'),tabId:z.number().int().nonnegative()}).strict(),
-  z.object({...base,command:z.literal('read')}).strict(),
+  z.object({...base,command:z.literal('read'),includeImage:z.boolean().optional()}).strict(),
   z.object({...base,command:z.literal('preview'),includeImage:z.boolean().optional()}).strict(),
   z.object({...base,command:z.literal('draw'),proposalId:z.uuid()}).strict(),
   z.object({...base,command:z.literal('start'),fingerprint:z.string().regex(/^[a-f0-9]{64}$/),
-    limits:automationLimitsSchema,nativeKeyboard:z.literal(true),proposalId:z.uuid().optional()}).strict(),
+    limits:automationLimitsSchema,nativeKeyboard:z.literal(true),proposalId:z.uuid().optional(),includeImage:z.boolean().optional()}).strict(),
   z.object({...base,command:z.literal('stop')}).strict(),
   z.object({...base,command:z.literal('status')}).strict(),
   z.object({...base,command:z.literal('unlink')}).strict(),
@@ -190,24 +192,20 @@ export class WebBridge {
     this.assert(c,epoch);
     if(selected.length!==1 || selected[0].id!==t.id || !window.focused)throw Error('ALEKS perdió el foco. El recorrido se detuvo antes de la siguiente operación.');
   }
-  private async solve(c:Connection,epoch:number,includeImage=false,expectedFingerprint=c.context?.fingerprint):Promise<AssistView> {
+  private async solve(c:Connection,epoch:number,includeImage=false,expectedFingerprint=c.context?.fingerprint,activateForCapture=false):Promise<AssistView> {
     await this.session(c);const t=await this.bound(c,epoch),context=await this.read(c,epoch,includeImage);
     if(expectedFingerprint && context.fingerprint!==expectedFingerprint)throw Error('El ejercicio cambió sin un avance autorizado. Vuelve a leerlo antes de consultar.');
-    if(context.fill_blockers.includes('choice_unrecognized'))throw Error(fillBlockerMessages.choice_unrecognized);
-    if(context.choice) {
-      if(context.diagram_required)throw Error('Las opciones dependen de un diagrama. Revísalas directamente en ALEKS.');
-      includeImage=false;
-    }
+    if(!includeImage && context.fill_blockers.includes('choice_unrecognized'))throw Error(fillBlockerMessages.choice_unrecognized);
+    if(!includeImage && context.choice && context.diagram_required)throw Error('Las opciones dependen de un diagrama. Revísalas directamente en ALEKS.');
     if(context.diagram_required && !includeImage)throw Error('Este ejercicio necesita una imagen; no se consultó al proveedor.');
     let image:string|undefined;
     if(includeImage) {
-      await this.deps.focus(t.id);await this.focused(c,t,epoch);
-      try {image=await chrome.tabs.captureVisibleTab(t.windowId,{format:'jpeg',quality:65});}
-      catch {throw Error('Chrome no concedió captura. Activa ALEKS y pulsa el icono de la extensión antes de usar la captura. No se consultó IA.');}
-      await this.focused(c,t,epoch);
+      if(activateForCapture)await this.deps.focus(t.id);
+      const guard=async()=>{await this.bound(c,epoch);await this.focused(c,t,epoch);};
+      image=await captureAleksImage(t.id,guard);
       const captured=await this.read(c,epoch,true);
       if(captured.fingerprint!==context.fingerprint)throw Error('El ejercicio cambió durante la captura. No se consultó IA.');
-      if(image.length>1_333_359)throw Error('La captura supera el tamaño admitido.');
+      await guard();
     }
     const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,response_controls,fixed_unit,can_fill_quadratic,power_control,...modelContext}=context;
     let remote:string|undefined,reported=0,started=false,settled=false;
@@ -215,20 +213,23 @@ export class WebBridge {
     try {
       this.assert(c,epoch);
       started=true;
-      const created=await this.request(c,'/jobs','POST',{context:modelContext,...(image?{image}:{})});
+      const created=await this.request(c,'/jobs','POST',{context:modelContext,...(image?{image,recognize_controls:true}:{})});
       remote=z.uuid().parse(created.id);c.remote=remote;this.assert(c,epoch);
       const deadline=Date.now()+240_000;
       while(Date.now()<deadline) {
         this.assert(c,epoch);
         const state=await this.request(c,`/jobs/${remote}`);this.assert(c,epoch);
-        account(state.provider_calls??state.result?.provider_calls);
+        account(state.provider_calls);
         if(state.status==='error'){settled=true;throw Object.assign(Error(state.error?.message||'La IA no completó la consulta.'),{providerCalls:reported});}
         if(state.status==='completed') {
           settled=true;
-          const result=assistResultSchema.parse(state.result),fresh=await this.read(c,epoch,includeImage);
+          const result=assistResultSchema.parse(state.result);
+          account(assistProviderCalls(result));
+          const fresh=await this.read(c,epoch,includeImage);
           if(fresh.fingerprint!==context.fingerprint || result.fingerprint!==context.fingerprint)throw Error('El ejercicio cambió; se descartó la propuesta.');
           if(result.proposal.status==='proposed' && result.proposal.answers.map(a=>a.field_key).sort().join(',')!==context.fields.map(f=>f.key).sort().join(','))throw Error('Los campos de la respuesta no corresponden al ejercicio.');
-          const proposal={id:crypto.randomUUID(),context:captureFillPolicy(context,result,includeImage),result};
+          if(includeImage!==Boolean(result.visual))throw Error('El servidor no confirmó el modo de lectura solicitado. Actualiza la web y la extensión.');
+          const proposal={id:crypto.randomUUID(),context,result};
           this.assert(c,epoch);c.proposal=proposal;this.progress(c);return proposal;
         }
         if(state.status!=='pending')throw Error('Estado de consulta no admitido.');
@@ -248,6 +249,8 @@ export class WebBridge {
     if(c.driving || c.run?.view.active || this.deps.legacyBusy(t.id))throw Error('Ya hay una operación en la pestaña.');
     const points=drawableParabola(proposal);
     if(!proposal || proposal.id!==proposalId || !points)throw Error('Consulta una vista previa vigente de la parábola con la cuadrícula vacía.');
+    const visualBlocker=visualAutomationBlocker(proposal);
+    if(visualBlocker)throw Error(visualBlocker);
     const current=()=>c.alive && c.epoch===epoch && this.tabs.get(t.id)===c;
     c.proposal=undefined; // Cada autorización de dibujo se consume una sola vez.
     try {
@@ -281,6 +284,10 @@ export class WebBridge {
     if(context.fingerprint!==command.fingerprint)throw Error('El ejercicio cambió. Vuelve a leerlo antes de autorizar.');
     const seed=command.proposalId?c.proposal:undefined;
     if(command.proposalId && (!seed || seed.id!==command.proposalId || seed.context.fingerprint!==context.fingerprint))throw Error('La propuesta dejó de estar vigente.');
+    const includeImage=command.includeImage===true;
+    if(includeImage!==Boolean(seed?.result.visual))throw Error('Vuelve a leer la actividad con el modo de captura seleccionado antes de autorizar.');
+    const visualBlocker=visualAutomationBlocker(seed);
+    if(visualBlocker)throw Error(visualBlocker);
     if(context.choice) {
       if(!choiceAvailable(context) || !selectedChoiceKeys(seed))throw Error('Consulta una vista previa vigente con las opciones sin marcar antes de autorizar.');
     } else if(context.fill_blockers.includes('graph_editor')) {
@@ -308,7 +315,7 @@ export class WebBridge {
     };
     const run:AleksAutomation=new AleksAutomation(command.limits,{
       canSubmitParabola:true,canSubmitChoices:true,
-      now:()=>Date.now(),solve:async()=>{await ensure();return this.solve(c,epoch,false,expectedFingerprint);},
+      now:()=>Date.now(),solve:async()=>{await ensure();return this.solve(c,epoch,includeImage,expectedFingerprint);},
       submit:async proposal=>{
         await ensure();
         const points=drawableParabola(proposal);
@@ -331,7 +338,7 @@ export class WebBridge {
       },
       next:async()=>{
         await ensure();await this.deps.send(t.id,'automationNext',{runId:run.view.id},current);await ensure();
-        const next=await this.read(c,epoch);
+        const next=await this.read(c,epoch,includeImage);
         if(next.fingerprint===expectedFingerprint)throw Error('El avance no confirmó un ejercicio nuevo. No se repetirá la consulta.');
         expectedFingerprint=next.fingerprint;
       },
@@ -398,8 +405,17 @@ export class WebBridge {
       if(c.tab)this.tabs.delete(c.tab.id);c.tab=t;c.context=undefined;c.proposal=undefined;c.run=undefined;this.tabs.set(t.id,c);
       await this.deps.attach(t.id);this.assert(c,epoch);return this.view(c);
     }
-    if(command.command==='read'){c.proposal=undefined;c.context=undefined;return {context:await this.read(c,epoch)};}
-    if(command.command==='preview'){if(c.run?.view.active)throw Error('Detén el recorrido antes de consultar.');return {proposal:await this.solve(c,epoch,command.includeImage===true)};}
+    if(command.command==='read' || command.command==='preview') {
+      if(c.run?.view.active)throw Error('Detén el recorrido antes de consultar.');
+      c.proposal=undefined;
+      if(command.command==='read') {
+        c.context=undefined;
+        if(!command.includeImage)return {context:await this.read(c,epoch)};
+        const proposal=await this.solve(c,epoch,true,undefined,true);
+        return {context:proposal.context,proposal};
+      }
+      return {proposal:await this.solve(c,epoch,command.includeImage===true,c.context?.fingerprint,true)};
+    }
     if(command.command==='draw')return this.draw(c,command.proposalId,epoch);
     if(command.command==='start')return this.start(c,command,epoch);
     if(command.command==='status')return this.view(c);

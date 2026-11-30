@@ -8,7 +8,6 @@ from pydantic import Field
 
 from . import web_ai
 from .config import settings
-from .local_assistant import AssistRequest
 from .models import Strict
 from .web_accounts import current_user, digest, require_csrf
 from .web_store import web_db
@@ -97,7 +96,7 @@ async def get_bridge_session(user=Depends(bridge_user)):
 
 
 @router.post("/bridge/jobs", status_code=202)
-async def create_bridge_job(body: AssistRequest, user=Depends(bridge_user)):
+async def create_bridge_job(body: web_ai.CloudRequest, user=Depends(bridge_user)):
     return await web_ai.create_job(body, user)
 
 

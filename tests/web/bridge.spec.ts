@@ -21,8 +21,8 @@ test.beforeAll(async({request})=>{
 
 const graphStatement='Traza la gráfica de y = (x + 5)^2 + 1.';
 const quadraticStatement='Escribir una función cuadrática f cuyos ceros sean −5 y −2.';
-async function prepare(page: Page, options:{version?:string;legacy?:boolean;fields?:number;decimal?:boolean;events?:boolean;blocked?:boolean;graph?:boolean;graphUnverified?:boolean;choice?:string;quadratic?:boolean}={}) {
-  await page.addInitScript(({version,legacy,fields,decimal,events,blocked,graph,graphUnverified,graphStatement,choice,quadratic,quadraticStatement}) => {
+async function prepare(page: Page, options:{version?:string;legacy?:boolean;fields?:number;decimal?:boolean;events?:boolean;blocked?:boolean;graph?:boolean;graphUnverified?:boolean;choice?:string;quadratic?:boolean;visualConflict?:boolean}={}) {
+  await page.addInitScript(({version,legacy,fields,decimal,events,blocked,graph,graphUnverified,graphStatement,choice,quadratic,quadraticStatement,visualConflict}) => {
     const context = choice ? {
       fingerprint:'a'.repeat(64), statement:'Marcar cada proposición que sea verdadera.',
       fields:[{key:'answer',label:'Opciones a marcar'}],diagram_required:false,can_fill_integer:false,
@@ -52,12 +52,22 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
     const proposal = {id:'00000000-0000-4000-8000-000000000021',context,
       result:{fingerprint:context.fingerprint,model:exact?'':'mock-gemini',provider:exact?'deterministic':'gemini',provider_calls:exact?0:1,verified:exact,verification:graph && exact?'parabola_points':events?'two_dice_events':quadratic?'quadratic_zeros':'none',
         proposal:{status:'proposed',answers,explanation:'Propuesta simulada para probar la interfaz del puente.',missing_information:[]}}};
+    function proposed(includeImage?:boolean) {
+      if(!includeImage)return proposal;
+      const visual = visualConflict ? { status:'recognized', family:'graph', field_count:0, option_count:0, tools:['pencil','curve'] }
+        : choice ? { status:'recognized', family:'choice', field_count:0, option_count:3, tools:[] }
+        : graph ? { status:'recognized', family:'graph', field_count:0, option_count:0, tools:['pencil','curve'] }
+        : quadratic ? { status:'recognized', family:'quadratic', field_count:1, option_count:0, tools:['exponent'] }
+        : blocked ? { status:'uncertain', family:'unknown', field_count:0, option_count:0, tools:[] }
+        : { status:'recognized', family:'numeric', field_count:fields, option_count:0, tools:decimal?['cm2']:[] };
+      return { ...proposal, result:{ ...proposal.result, visual } };
+    }
     let state:any={connected:true,writerVersion:version,providerCalls:0},listeners:((message:any)=>void)[]=[],disconnects:(()=>void)[]=[];
     let deferred:any;
     const api:any={commands:[],disconnections:0,holdPreview:false,
       emit:(data:any)=>listeners.forEach(fn=>fn(data)),
       progress:(changes:any)=>{state={...state,...changes};api.emit({event:'progress',value:state});},
-      release:()=>{if(deferred){api.emit({requestId:deferred.requestId,ok:true,value:{proposal}});deferred=undefined;}},
+      release:()=>{if(deferred){api.emit({requestId:deferred.requestId,ok:true,value:{proposal:proposed(deferred.includeImage)}});deferred=undefined;}},
       disconnect:()=>disconnects.forEach(fn=>fn()),
     };
     (window as any).bridgeMock=api;
@@ -73,8 +83,10 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
             case 'connect':if(legacy){queueMicrotask(()=>api.emit({requestId:message.requestId,ok:false,error:'Comando del puente no admitido.'}));return;}state={connected:true,writerVersion:version,providerCalls:0};value=state;break;
             case 'list':value=[{id:7,title:'Álgebra',active:true},{id:8,title:'Probabilidad'}];break;
             case 'bind':state={connected:true,writerVersion:version,providerCalls:0,tab:{id:message.tabId,title:message.tabId===7?'Álgebra':'Probabilidad'}};value=state;break;
-            case 'read':state={...state,context,proposal:undefined};value={context};break;
-            case 'preview':if(api.holdPreview){deferred=message;return;}state={...state,proposal,providerCalls:proposal.result.provider_calls};api.progress({});value={proposal};break;
+            case 'read':
+              state={...state,context,proposal:message.includeImage?proposed(true):undefined,providerCalls:message.includeImage?proposal.result.provider_calls:state.providerCalls};
+              value={context,...(message.includeImage?{proposal:state.proposal}:{})};break;
+            case 'preview':if(api.holdPreview){deferred=message;return;}state={...state,proposal:proposed(message.includeImage),providerCalls:proposal.result.provider_calls};api.progress({});value={proposal:state.proposal};break;
             case 'draw':
               api.progress({context:undefined,proposal:undefined});
               queueMicrotask(()=>api.emit({requestId:message.requestId,ok:false,error:'No hay un clic de dibujo autorizado para esta pestaña.'}));
@@ -87,7 +99,7 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
           queueMicrotask(()=>api.emit({requestId:message.requestId,ok:true,value}));
         }};
     }}}});
-  },{version:options.version??WRITER_VERSION,legacy:options.legacy??false,fields:options.fields??1,decimal:options.decimal??false,events:options.events??false,blocked:options.blocked??false,graph:options.graph??false,graphUnverified:options.graphUnverified??false,graphStatement,choice:options.choice??'',quadratic:options.quadratic??false,quadraticStatement});
+  },{version:options.version??WRITER_VERSION,legacy:options.legacy??false,fields:options.fields??1,decimal:options.decimal??false,events:options.events??false,blocked:options.blocked??false,graph:options.graph??false,graphUnverified:options.graphUnverified??false,graphStatement,choice:options.choice??'',quadratic:options.quadratic??false,quadraticStatement,visualConflict:options.visualConflict??false});
   await page.goto('/app/');
   await page.getByLabel('Correo electrónico').fill(options.graph || options.events || options.choice ? exactAccount : options.decimal || options.quadratic ? decimalAccount : account);
   await page.getByLabel('Contraseña',{exact:true}).fill(password);
@@ -167,18 +179,53 @@ for (const blocked of [false, true]) {
   });
 }
 
-test('una captura autorizada puede crear la vista previa sin lectura previa', async ({ page }) => {
+test('leer con capturas autorizadas prepara la propuesta con una sola orden', async ({ page }) => {
   await prepare(page, { blocked:true });
   await page.getByLabel('Pestaña ALEKS que autorizas').selectOption('7');
   await page.getByRole('button', { name:'Vincular pestaña', exact:true }).click();
   const preview = page.getByRole('button', { name:'Consultar vista previa' });
   await expect(preview).toBeDisabled();
-  await page.getByLabel(/Adjuntar captura de la pestaña vinculada/).check();
-  await preview.click();
+  const capture = page.getByRole('checkbox', { name:'Usar capturas automáticas de ALEKS' });
+  await expect(capture).not.toBeChecked();
+  await expect(capture).toHaveAccessibleDescription(/enviar la imagen a Gemini/i);
+  await capture.check();
+  const commands = () => page.evaluate(() => (window as any).bridgeMock.commands as {command:string;includeImage?:boolean}[]);
+  expect((await commands()).filter(command => command.includeImage)).toHaveLength(0);
+  await page.getByRole('button', { name:'Leer actividad ALEKS' }).click();
   await expect(page.getByText('tablas o cuadrículas (1) · elementos arrastrables (3)')).toBeVisible();
+  await expect(page.getByText('La captura no permite confirmar el formato de respuesta.')).toBeVisible();
+  await expect(page.getByText('Propuesta simulada para probar la interfaz del puente.')).toBeVisible();
   await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo escribir/ }), /recuadro/);
-  const commands = await page.evaluate(() => (window as any).bridgeMock.commands as {command:string}[]);
-  expect(commands.filter(command => command.command==='preview')).toMatchObject([{includeImage:true}]);
+  expect((await commands()).filter(command => command.command==='read')).toMatchObject([{includeImage:true}]);
+  expect((await commands()).filter(command => command.command==='preview')).toHaveLength(0);
+});
+
+test('las opciones reconocidas en la captura se pueden autorizar sin otra consulta', async ({ page }) => {
+  await prepare(page, { choice:'option_1,option_2' });
+  await page.getByLabel('Pestaña ALEKS que autorizas').selectOption('7');
+  await page.getByRole('button', { name:'Vincular pestaña', exact:true }).click();
+  await page.getByRole('checkbox', { name:'Usar capturas automáticas de ALEKS' }).check();
+  await page.getByRole('button', { name:'Leer actividad ALEKS' }).click();
+  await expect(page.getByText('Opciones de respuesta', { exact:true })).toBeVisible();
+  await expect(page.getByRole('list', { name:'Opciones propuestas' }).getByRole('listitem')).toHaveCount(2);
+  const start = page.getByRole('button', { name:'Autorizar e iniciar recorrido' });
+  await expect(start).toBeDisabled();
+  await page.getByRole('checkbox', { name:/Autorizo seleccionar opciones/ }).check();
+  await start.click();
+  const commands = await page.evaluate(() => (window as any).bridgeMock.commands as {command:string;includeImage?:boolean}[]);
+  expect(commands.filter(command => command.command==='preview')).toHaveLength(0);
+  expect(commands.filter(command => command.command==='start')).toMatchObject([{includeImage:true}]);
+});
+
+test('una captura que no coincide con el editor solo deja la propuesta para revisión', async ({ page }) => {
+  await prepare(page, { visualConflict:true });
+  await bindRead(page);
+  await page.getByRole('checkbox', { name:'Usar capturas automáticas de ALEKS' }).check();
+  await page.getByRole('button', { name:'Leer actividad ALEKS' }).click();
+  await expect(page.getByText('Cuadrícula para graficar', { exact:true })).toBeVisible();
+  await expect(page.getByText('Lápiz · Trazar función', { exact:true })).toBeVisible();
+  await page.getByLabel('Usar teclado de Chrome en la pestaña vinculada').check();
+  await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo escribir/ }), /captura|imagen/i);
 });
 
 test('parábola: una vista previa comprobada permite autorizar los controles nativos con una sola casilla',async({page})=>{
@@ -193,7 +240,7 @@ test('parábola: una vista previa comprobada permite autorizar los controles nat
   await expect(start).toBeDisabled();
   await consent.check();
   await expect(start).toBeEnabled();
-  const capture=page.getByLabel(/Adjuntar captura de la pestaña vinculada/);
+  const capture=page.getByLabel('Usar capturas automáticas de ALEKS');
   await capture.check();await expect(consent).not.toBeChecked();
   await preview.click();
   await expect(consent).toBeEnabled();
@@ -206,7 +253,7 @@ test('parábola: una vista previa comprobada permite autorizar los controles nat
   expect(commands.filter(command=>command.command==='preview'))
     .toMatchObject([{includeImage:false},{includeImage:true}]);
   expect(commands.filter(command=>command.command==='start'))
-    .toMatchObject([{proposalId:'00000000-0000-4000-8000-000000000021',fingerprint:'a'.repeat(64),nativeKeyboard:true}]);
+    .toMatchObject([{proposalId:'00000000-0000-4000-8000-000000000021',fingerprint:'a'.repeat(64),nativeKeyboard:true,includeImage:true}]);
 });
 
 for (const scenario of [
@@ -215,7 +262,7 @@ for (const scenario of [
 ]) {
   test(`parábola: conserva el bloqueo con ${scenario.name}`,async({page})=>{
     await prepare(page,{graph:true,...scenario.options});await bindRead(page,'7',graphStatement);
-    await page.getByLabel(/Adjuntar captura de la pestaña vinculada/).check();
+    await page.getByLabel('Usar capturas automáticas de ALEKS').check();
     await page.getByRole('button',{name:'Consultar vista previa'}).click();
     await expect(page.getByRole('status').filter({hasText:'Vista previa lista'})).toBeVisible();
     const consent=page.getByRole('checkbox',{name:/Autorizo dibujar/});

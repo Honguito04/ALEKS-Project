@@ -4,6 +4,7 @@ import { drawableParabola } from './parabola-answer';
 import { proposedChoiceKeys, selectedChoiceKeys } from './choice-answer';
 import { MAX_ASSIST_FIELDS } from './shared';
 import { provedQuadratic } from './quadratic-answer';
+import { visualAutomationBlocker } from './aleks-visual';
 import type { AssistContext,AssistResult,AssistView,FillBlocker } from './shared';
 
 export const fillBlockerMessages:Record<FillBlocker,string>={
@@ -105,7 +106,9 @@ export function proposalFillMessages(view:AssistView):string[] {
 }
 
 export function automationProposalMessages(view:AssistView):string[] {
-  return drawableParabola(view) || selectedChoiceKeys(view) ? [] : proposalFillMessages(view);
+  const visual=visualAutomationBlocker(view);
+  const blockers=drawableParabola(view) || selectedChoiceKeys(view) ? [] : proposalFillMessages(view);
+  return visual ? [visual,...blockers] : blockers;
 }
 
 export function answerPayload(view:AssistView) {

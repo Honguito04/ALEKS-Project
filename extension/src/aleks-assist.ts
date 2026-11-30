@@ -39,10 +39,12 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   const prompt=await readAleksPrompt(document);
   const prompts=[...document.querySelectorAll<HTMLElement>('#algoPrompt')].filter(visible);
   const readable=prompt.status==='readable' && Boolean(prompt.statement && prompt.fingerprint);
-  if(!readable && (!allowImage || prompts.length!==1)) {
+  const editor=inspectAleksEditor(document);
+  // Un control de entrega conocido acredita que hay un ejercicio incluso
+  // cuando no existe el contenedor de texto habitual. Solo sirve para la vista previa.
+  if(!readable && (!allowImage || (prompts.length!==1 && editor.submitControl.count!==1))) {
     throw Error(`No hay un enunciado legible. ${prompt.reason} Si el ejercicio está visible, incluye su captura para consultar a la IA.`);
   }
-  const editor=inspectAleksEditor(document);
   const graphing=prompt.graphingExerciseDetected;
   const quadratic=readable && !graphing && Boolean(quadraticForZeros(prompt.statement!));
   const power=quadratic?inspectPowerControl(document):undefined;
@@ -133,7 +135,8 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   const canFillQuadratic=quadratic && fill_blockers.length===0;
   // Cuando la lectura estructurada falla, el texto/MathML se usa solo en el
   // hash local. La IA recibe la captura elegida, sin HTML o enlaces de sesión.
-  const fallback=readable?undefined:[prompts[0].textContent?.slice(0,8000),[...prompts[0].querySelectorAll('[mathml]')].slice(0,100).map(node=>node.getAttribute('mathml')?.slice(0,1000))];
+  const fallback=readable?undefined:[prompt.status,prompts.length,...prompts.slice(0,2).map(node=>
+    [node.textContent?.slice(0,8000),[...node.querySelectorAll('[mathml]')].slice(0,100).map(math=>math.getAttribute('mathml')?.slice(0,1000))])];
   // Verificar y el menú pueden aparecer al enfocar. No son utilizados para
   // introducir el número y no forman parte de esta huella de escritura.
   const source=JSON.stringify([prompt.fingerprint,fallback,fields,fill_blockers,editor.inputDiagnostics.presentCount,

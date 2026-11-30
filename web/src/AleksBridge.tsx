@@ -9,6 +9,7 @@ import { fillBlockerMessages, automationProposalMessages } from '../../extension
 import { drawableParabola, emptyParabolaContext } from '../../extension/src/parabola-answer';
 import { choiceAvailable, proposedChoiceKeys, selectedChoiceKeys } from '../../extension/src/choice-answer';
 import { provedQuadratic } from '../../extension/src/quadratic-answer';
+import { visualAutomationBlocker } from '../../extension/src/aleks-visual';
 import './bridge.css';
 
 const EXTENSION_ID = 'fjjgjakbpjhhegekcjogilmfheaicjge';
@@ -17,6 +18,14 @@ const controlLabels: Record<keyof ResponseControls, string> = {
   text_fields: 'campos de entrada', selection: 'casillas o radios', menus: 'menús desplegables',
   tables: 'tablas o cuadrículas', graphics: 'superficies gráficas', sliders: 'controles de ajuste',
   draggable: 'elementos arrastrables', frames: 'marcos'
+};
+type Visual = NonNullable<AssistView['result']['visual']>;
+const visualFamilies: Record<Visual['family'], string> = {
+  numeric: 'Recuadros numéricos', quadratic: 'Expresión cuadrática', choice: 'Opciones de respuesta',
+  graph: 'Cuadrícula para graficar', unsupported: 'Otro formato de respuesta', unknown: 'Sin confirmar'
+};
+const visualTools: Record<Visual['tools'][number], string> = {
+  fraction: 'Fracción', exponent: 'Exponente', cm: 'cm', cm2: 'cm²', cm3: 'cm³', pencil: 'Lápiz', curve: 'Trazar función'
 };
 type Tab = { id: number; title: string; active?: boolean };
 type Snapshot = { connected: boolean; writerVersion?: string; tab?: Tab; context?: AssistContext; proposal?: AssistView;
@@ -91,7 +100,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
         pending.current.delete(requestId);
         disconnect('La extensión dejó de responder. El estado anterior ya no es válido; vuelve a vincular la pestaña.');
         reject(new Error('Se agotó la espera de la extensión.'));
-      }, name === 'preview' ? 270000 : 20000);
+      }, name === 'preview' || (name === 'read' && values.includeImage === true) ? 270000 : 20000);
       pending.current.set(requestId, { resolve: value => resolve(value as T), reject, timer });
       try { current.postMessage({ requestId, command: name, ...values }); }
       catch { clearTimeout(timer); pending.current.delete(requestId); reject(new Error('No se pudo enviar la orden a la extensión.')); }
@@ -159,7 +168,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
     const epoch = lifecycle.current; const operation = ++action.current;
     setBusy(name); setError(''); setStartDiagnosis(''); setNotice('');
     if (name === 'read' || name === 'preview' || name === 'draw' || name === 'start') setAuthorized(false);
-    if (name === 'preview') setSnapshot(previous => previous ? { ...previous, proposal: undefined } : previous);
+    if (name === 'read' || name === 'preview') setSnapshot(previous => previous ? { ...previous, proposal: undefined } : previous);
     try {
       if (name === 'list') {
         const available = z.array(tabSchema).max(1000).parse(await command<Tab[]>(name));
@@ -168,19 +177,21 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
         }
       } else {
         const raw = await command<unknown>(name, values);
-        const value = name === 'read' ? z.object({ context: assistContextSchema }).strict().parse(raw)
+        const value = name === 'read' ? z.object({ context: assistContextSchema, proposal: proposalSchema.optional() }).strict().parse(raw)
           : name === 'preview' ? z.object({ proposal: proposalSchema }).strict().parse(raw)
           : name === 'start' ? z.object({ automation: automationSchema }).strict().parse(raw) : snapshotSchema.parse(raw);
         if (epoch !== lifecycle.current || operation !== action.current) return;
         setSnapshot(previous => {
           if (name === 'bind' || name === 'draw' || name === 'status' || name === 'stop') return value as Snapshot;
           const update = value as Partial<Snapshot>;
-          return { ...previous, ...(name === 'read' ? {proposal:undefined} : {}), ...update,
-            context: update.context ?? previous?.context ?? update.proposal?.context, connected: true };
+          return { ...previous, ...update,
+            ...(name === 'read' ? { proposal: update.proposal } : {}),
+            context: update.context ?? update.proposal?.context ?? previous?.context, connected: true };
         });
         if (name === 'bind' || name === 'read' || name === 'stop' || name === 'draw') setAuthorized(false);
         if (name === 'bind') { setNativeKeyboard(false); setIncludeImage(false); }
         setNotice(name === 'bind' ? 'Pestaña vinculada. Lee la actividad antes de consultar.'
+          : name === 'read' && values.includeImage === true ? 'Actividad leída. Revisa el análisis visual y la propuesta antes de autorizar un recorrido.'
           : name === 'read' ? 'Actividad leída por la extensión. Comprueba enunciado, campos y formato.'
           : name === 'preview' ? 'Vista previa lista. No se ha escrito ni enviado ninguna respuesta.'
           : name === 'draw' ? 'ALEKS mostró los cinco puntos y la curva. Pulsa Verificar en ALEKS para entregar.'
@@ -196,12 +207,16 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   }
 
   const context = snapshot?.context;
-  const proposal = snapshot?.proposal;
+  const currentProposal = snapshot?.proposal;
+  const proposal = currentProposal?.context.fingerprint === context?.fingerprint && Boolean(currentProposal?.result.visual) === includeImage
+    ? currentProposal : undefined;
+  const visual = proposal?.result.visual;
+  const visualBlocker = visualAutomationBlocker(proposal);
   const automation = snapshot?.automation;
   const choice = context?.choice;
   const graphing = context?.fill_blockers.includes('graph_editor');
   const readyGraph = context && emptyParabolaContext(context);
-  const canDraw = Boolean(readyGraph && context.fingerprint === proposal?.context.fingerprint && drawableParabola(proposal));
+  const canDraw = Boolean(readyGraph && !visualBlocker && context.fingerprint === proposal?.context.fingerprint && drawableParabola(proposal));
   const eligible = Boolean(context && context.fields.length <= MAX_ASSIST_FIELDS && !context.diagram_required &&
     (context.can_fill_integer || context.can_fill_fraction) && !context.fill_blockers.length);
   const power = context?.power_control;
@@ -218,6 +233,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
       if (context.diagram_required) blockers.push(fillBlockerMessages.diagram_required);
       else if (!readyGraph) blockers.push('Si ya hay puntos o una curva, vacía la cuadrícula y vuelve a leer la actividad. El recorrido requiere una cuadrícula compatible.');
       else if (!proposal || context.fingerprint !== proposal.context.fingerprint) blockers.push('Consulta la vista previa del ejercicio actual para autorizar el recorrido de la parábola.');
+      else if (visualBlocker) blockers.push(visualBlocker);
       else if (!canDraw) blockers.push('La vista previa debe confirmar los cinco puntos a partir de la ecuación para habilitar el recorrido.');
     }
   } else if (readyChoice && !canSelect && !blockers.length) {
@@ -227,6 +243,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   } else if (snapshot?.tab && !context) {
     blockers = ['Lee la actividad ALEKS para habilitar el recorrido.'];
   }
+  if (includeImage && !visual && !blockers.length) blockers.push('Lee la actividad con capturas automáticas antes de autorizar.');
   const canRun = (choice ? canSelect : graphing ? canDraw : power ? canWriteQuadratic : eligible) && blockers.length === 0;
   const useNativeControls = Boolean(graphing || choice) || nativeKeyboard;
   const format = choice ? `${choice.options.length} opciones · ${choice.mode === 'single' ? 'selección única' : 'selección múltiple'}`
@@ -248,8 +265,8 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   const controls = context?.response_controls;
   const controlSummary = controls ? (Object.keys(controlLabels) as (keyof ResponseControls)[])
     .filter(kind => controls[kind]).map(kind => `${controlLabels[kind]} (${controls[kind]})`).join(' · ') : '';
-  const canPreview = (context || includeImage) && !context?.fill_blockers.includes('choice_unrecognized') &&
-    !(choice && context?.diagram_required);
+  const canPreview = includeImage || (context && !context.fill_blockers.includes('choice_unrecognized') &&
+    !(choice && context.diagram_required));
   function startRun() {
     if (suspended || !snapshot?.tab || busy || running || !authorized || !validLimits) return;
     if (!context || !canRun || !useNativeControls) {
@@ -259,13 +276,14 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
       setStartDiagnosis(detail);
       return;
     }
-    void perform('start', { fingerprint: context.fingerprint, limits: numericLimits, nativeKeyboard: true, ...(proposal ? { proposalId: proposal.id } : {}) });
+    void perform('start', { fingerprint: context.fingerprint, limits: numericLimits, nativeKeyboard: true,
+      ...(includeImage ? { includeImage: true } : {}), ...(proposal ? { proposalId: proposal.id } : {}) });
   }
   async function copyDiagnostic() {
     if (!context) return;
     const report = { version: WRITER_VERSION, blockers: context.fill_blockers, diagram: context.diagram_required,
       fields: context.fields.length, graph: Boolean(graphing), selectionMode: choice?.mode,
-      options: choice?.options.length, choice: context.choice_diagnostic, responseControls: controls, powerControl: power };
+      options: choice?.options.length, choice: context.choice_diagnostic, responseControls: controls, powerControl: power, visual };
     try {
       await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
       setNotice('Diagnóstico copiado. Puedes compartirlo sin el HTML de la página.');
@@ -286,11 +304,33 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
       <div className="bridge-tab-picker"><div><label htmlFor="bridge-tab">Pestaña ALEKS que autorizas</label><select id="bridge-tab" value={selected} disabled={Boolean(busy) || running} onChange={event => { setSelected(event.target.value); setAuthorized(false); }}><option value="">Selecciona una pestaña</option>{tabs.map(tab => <option key={tab.id} value={tab.id}>{tab.title || 'ALEKS'} · pestaña {tab.id}{tab.active ? ' (activa)' : ''}</option>)}</select></div><button className="secondary" disabled={!selected || Boolean(busy) || running} onClick={() => void perform('bind', { tabId: Number(selected) })}>Vincular pestaña</button></div>
       {snapshot?.tab && <>
         <p className="bridge-bound">Vinculada: <strong>{snapshot.tab.title || 'ALEKS'}</strong> · pestaña {snapshot.tab.id}</p>
-        {!choice && <label className="check-label"><input type="checkbox" checked={includeImage} disabled={Boolean(busy) || running} onChange={event => { setIncludeImage(event.target.checked); setAuthorized(false); setSnapshot(previous => previous ? { ...previous, proposal: undefined } : previous); }} />Adjuntar captura de la pestaña vinculada solo para vista previa; requiere permiso de Chrome y no autoriza escritura</label>}
-        <div className="bridge-actions"><button className="secondary" disabled={Boolean(busy) || running} onClick={() => void perform('read')}>Leer actividad ALEKS</button><button className="secondary" disabled={!canPreview || Boolean(busy) || running} onClick={() => void perform('preview', { includeImage: !choice && includeImage })}>{busy === 'preview' ? 'Preparando vista previa…' : 'Consultar vista previa'}</button><button className="inline-button" disabled={Boolean(busy)} onClick={() => void perform('status')}>Actualizar estado</button></div>
+        <label className="check-label"><input type="checkbox" aria-describedby="bridge-visual-help" checked={includeImage} disabled={Boolean(busy) || running}
+          onChange={event => { setIncludeImage(event.target.checked); setAuthorized(false); setStartDiagnosis(''); setSnapshot(previous => previous ? { ...previous, proposal: undefined } : previous); }} />Usar capturas automáticas de ALEKS</label>
+        <p id="bridge-visual-help" className="field-help">Chrome activa ALEKS al leer o iniciar. Mantén la pestaña vinculada en primer plano durante el recorrido. La web puede enviar la imagen a Gemini para interpretarla. La escritura y la selección requieren autorización y controles comprobables.</p>
+        <div className="bridge-actions">
+          <button className="secondary" disabled={Boolean(busy) || running} onClick={() => void perform('read', includeImage ? { includeImage: true } : undefined)}>
+            {busy === 'read' && includeImage ? 'Analizando captura…' : 'Leer actividad ALEKS'}
+          </button>
+          <button className="secondary" disabled={!canPreview || Boolean(busy) || running} onClick={() => void perform('preview', { includeImage })}>
+            {busy === 'preview' ? 'Preparando vista previa…' : 'Consultar vista previa'}
+          </button>
+          <button className="inline-button" disabled={Boolean(busy)} onClick={() => void perform('status')}>Actualizar estado</button>
+        </div>
       </>}
       {context && <div className="bridge-context"><h3>Actividad observada</h3><p className="bridge-statement">{context.statement}</p><dl className="bridge-diagnostics"><div><dt>Respuestas solicitadas</dt><dd>{context.fields.map(field => field.label).join(' · ')}</dd></div><div><dt>Unidad predefinida</dt><dd>{context.fixed_unit || 'Sin unidad reconocida'}</dd></div><div><dt>Formato</dt><dd>{format}</dd></div>{powerStatus && <div><dt>Botón de potencia</dt><dd>{powerStatus}</dd></div>}{controlSummary && <div><dt>Posibles controles de respuesta</dt><dd>{controlSummary}</dd></div>}<div><dt>Huella de actividad</dt><dd><code>{context.fingerprint}</code></dd></div></dl></div>}
       {choice && <details className="bridge-context"><summary>Opciones leídas en ALEKS</summary><ol>{choice.options.map(option => <li key={option.key}>{option.label}</li>)}</ol></details>}
+      {visual && <div className="bridge-context">
+        <h3>Análisis de la captura</h3>
+        {visual.status === 'uncertain' && <p className="bridge-statement">La captura no permite confirmar el formato de respuesta.</p>}
+        <dl className="bridge-diagnostics">
+          {visual.status === 'recognized' && <>
+            <div><dt>Formato en la imagen</dt><dd>{visualFamilies[visual.family]}</dd></div>
+            {visual.field_count > 0 && <div><dt>Recuadros visibles</dt><dd>{visual.field_count}</dd></div>}
+            {visual.option_count > 0 && <div><dt>Opciones visibles</dt><dd>{visual.option_count}</dd></div>}
+          </>}
+          {visual.tools.length > 0 && <div><dt>Herramientas visibles</dt><dd>{visual.tools.map(tool => visualTools[tool]).join(' · ')}</dd></div>}
+        </dl>
+      </div>}
       {proposal && <div className="bridge-proposal"><p className={`verification-tag ${proposal.result.verified ? 'verified' : 'unverified'}`}>{proposal.result.verified ? 'Resultado comprobado' : 'Propuesta de IA sin verificar'}</p>
         {proposal.context.choice ? choicePreviewKeys && <ul aria-label="Opciones propuestas">{proposal.context.choice.options.filter(option => choicePreviewKeys.includes(option.key)).map(option => <li key={option.key}>{option.label}</li>)}</ul>
           : answerRows.map(({ field, answer, label }) => <p key={field.key}>{answerRows.length > 1 && <span>{label}: </span>}<strong>{quadraticValue ? <>x<sup>2</sup>{quadraticValue.slice(3)}</> : answer.value}</strong> {answer.unit}</p>)}

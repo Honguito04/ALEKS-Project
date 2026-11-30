@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { assistContextSchema,assistResultSchema,type AssistView } from './shared';
+import { assistContextSchema,assistProviderCalls,assistResultSchema,type AssistView } from './shared';
 import { automationProposalMessages,proposalFillMessages } from './assist-readiness';
 import { selectedChoiceKeys } from './choice-answer';
 
@@ -163,7 +163,7 @@ export class AleksAutomation {
           }
           this.guard();
           const result=assistResultSchema.parse(proposal.result);
-          this.state.aiCalls-=2-result.provider_calls;
+          this.state.aiCalls-=2-assistProviderCalls(result);
           this.acceptProposal(proposal);await this.persist();this.guard();
         }
       } else if(this.state.phase==='LISTO') {

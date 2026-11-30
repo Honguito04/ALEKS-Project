@@ -92,19 +92,33 @@ export const assistContextSchema=z.object({
   ? context.fields.length===1 && context.fields[0].key==='answer' && !context.can_fill_integer && !context.can_fill_fraction && !context.can_draw_parabola
   : context.can_select_options!==true);
 export type AssistContext=z.infer<typeof assistContextSchema>;
+const visualTools=z.enum(['fraction','exponent','cm','cm2','cm3','pencil','curve']);
+export const visualObservationSchema=z.object({
+  status:z.enum(['recognized','uncertain']),
+  family:z.enum(['numeric','quadratic','choice','graph','unsupported','unknown']),
+  field_count:z.number().int().min(0).max(MAX_ASSIST_FIELDS),
+  option_count:z.number().int().min(0).max(12),
+  tools:z.array(visualTools).max(visualTools.options.length)
+    .refine(tools=>new Set(tools).size===tools.length)
+}).strict();
 export const assistResultSchema=z.object({
   fingerprint:z.string().regex(/^[a-f0-9]{64}$/),model:z.string().max(200),provider:z.enum(['ollama','gemini','deterministic']),provider_calls:z.number().int().min(0).max(2),verified:z.boolean(),
+  visual:visualObservationSchema.optional(),visual_calls:z.literal(1).optional(),
   verification:z.enum(['none','ordered_prizes','independent_boxes','independent_spins','two_dice_events','parabola_points','quadratic_zeros']).default('none'),
   proposal:z.object({status:z.enum(['proposed','needs_context','unable_to_solve']),answers:z.array(z.object({field_key:z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),value:z.string().min(1).max(500),unit:z.string().max(40)}).strict()).max(MAX_ASSIST_FIELDS),
     explanation:z.string().min(1).max(4000),missing_information:z.array(z.string().trim().min(1).max(300)).max(10)}).strict()
 }).strict().superRefine((result,ctx)=>{
   const exact=result.provider==='deterministic';
   if(result.verified!==exact || (result.verification!=='none')!==exact || (exact && result.provider_calls!==0))ctx.addIssue({code:'custom',message:'Verificación sin comprobador independiente'});
+  if(result.visual_calls && (!exact || !result.visual))ctx.addIssue({code:'custom',message:'Conteo de análisis visual incoherente'});
   const proposal=result.proposal;
   if((proposal.status==='proposed')!==Boolean(proposal.answers.length) || (proposal.status==='needs_context')!==Boolean(proposal.missing_information.length) ||
     new Set(proposal.answers.map(answer=>answer.field_key)).size!==proposal.answers.length || (exact && proposal.status!=='proposed'))ctx.addIssue({code:'custom',message:'Estado de propuesta incoherente'});
 });
 export type AssistResult=z.infer<typeof assistResultSchema>;
+export function assistProviderCalls(result:AssistResult) {
+  return result.provider_calls+(result.visual_calls ?? 0);
+}
 export interface AssistView {id:string;context:AssistContext;result:AssistResult}
 export interface EditorObservation {
   status:'observed'|'missing'|'ambiguous'|'disabled';inputCount:number;unitButtonCount:number;submitLabelCount:number;

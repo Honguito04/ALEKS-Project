@@ -36,6 +36,11 @@ VISUAL = {**PROPOSAL, "answers": [{"field_key": "answer", "value": "1496", "unit
           "observations": ["Ancho total 13 cm", "Altura 15 cm", "Profundidad 8 cm", "Hueco de ancho 8 cm y alturas laterales de 7 cm"],
           "calculations": [{"field_key": "answer", "expression": "13*15*8-8*(15-7-7)*8", "decimal_places": None}]}
 IMAGE = "data:image/jpeg;base64,/9j//9k="
+NUMERIC_CONTROLS = {"status": "recognized", "family": "numeric", "field_count": 1,
+                    "option_count": 0, "tools": ["fraction", "cm2"]}
+QUADRATIC_CONTROLS = {"status": "recognized", "family": "quadratic", "field_count": 1,
+                      "option_count": 0, "tools": ["exponent"]}
+QUADRATIC_CONTEXT = {**CONTEXT, "statement": "Escribir una función cuadrática f cuyos ceros sean −5 y −2."}
 ORIGIN = "http://127.0.0.1:8000"
 PASSWORD = "a long test password"
 
@@ -211,6 +216,110 @@ def test_recognized_math_and_missing_diagram_need_no_provider_or_quota(web_clien
     assert missing["proposal"]["status"] == "needs_context"
     assert missing["provider_calls"] == 0
     assert gemini[0] == [] and usage() == {}
+
+
+def test_recognition_requires_an_image_before_job_creation(web_client, gemini):
+    account = register(web_client)
+    response = web_client.post("/web-api/jobs", json={"context": CONTEXT, "recognize_controls": True},
+                               headers=headers(account))
+    assert response.status_code == 422
+    assert not web_ai.jobs and not gemini[0] and usage() == {}
+
+
+def test_readable_exercise_can_recognize_tools_and_answer_in_one_call(web_client, gemini):
+    calls, outputs = gemini
+    outputs.append({**PROPOSAL, "visual": NUMERIC_CONTROLS})
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, image=IMAGE, recognize_controls=True))["result"]
+    assert body["proposal"] == PROPOSAL and body["visual"] == NUMERIC_CONTROLS
+    assert body["provider_calls"] == 1 and "visual_calls" not in body and not body["verified"]
+    assert len(calls) == 1 and usage()["global"] == 1
+    request = json.loads(calls[0].content)
+    assert request["contents"][0]["parts"][1]["inlineData"]["data"] == IMAGE.split(",")[1]
+    assert "visual" in request["generationConfig"]["responseJsonSchema"]["required"]
+    assert IMAGE not in json.dumps(body)
+
+
+def test_exact_quadratic_keeps_answer_provenance_with_separate_visual_call(web_client, gemini):
+    calls, outputs = gemini
+    outputs.append(QUADRATIC_CONTROLS)
+    account = register(web_client)
+    job = completed(web_client, create(web_client, account, context=QUADRATIC_CONTEXT,
+                                       image=IMAGE, recognize_controls=True))
+    assert job["provider_calls"] == 1
+    body = job["result"]
+    assert body["visual"] == QUADRATIC_CONTROLS and body["visual_calls"] == 1
+    assert body["verification"] == "quadratic_zeros" and body["provider_calls"] == 0 and body["verified"]
+    assert body["proposal"]["answers"] == [{"field_key": "answer", "value": "x^2+7x+10", "unit": ""}]
+    assert len(calls) == 1 and usage()["global"] == 1
+    request = json.loads(calls[0].content)
+    assert "answers" not in request["generationConfig"]["responseJsonSchema"]["properties"]
+    assert request["contents"][0]["parts"][1]["inlineData"]["data"] == IMAGE.split(",")[1]
+
+
+def test_exact_quadratic_remains_available_when_visual_provider_is_unconfigured(web_client, gemini, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, context=QUADRATIC_CONTEXT,
+                                        image=IMAGE, recognize_controls=True))["result"]
+    assert body["visual"] == {"status": "uncertain", "family": "unknown", "field_count": 0,
+                              "option_count": 0, "tools": []}
+    assert body["verified"] and body["provider_calls"] == 0 and "visual_calls" not in body
+    assert not gemini[0] and usage() == {}
+
+
+def test_visual_choice_keeps_dom_keys_and_diagram_choice_keeps_review_manual(web_client, gemini):
+    calls, outputs = gemini
+    controls = {"status": "recognized", "family": "choice", "field_count": 0, "option_count": 3, "tools": []}
+    answers = [{"field_key": "answer", "value": "option_3,option_1", "unit": ""}]
+    outputs.extend([{**PROPOSAL, "answers": answers, "visual": controls}, controls])
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, context=CHOICE_CONTEXT,
+                                        image=IMAGE, recognize_controls=True))["result"]
+    assert body["visual"] == controls and body["proposal"]["answers"][0]["value"] == "option_1,option_3"
+    diagram = completed(web_client, create(web_client, account, context={**CHOICE_CONTEXT, "diagram_required": True},
+                                           image=IMAGE, recognize_controls=True))["result"]
+    assert diagram["visual"] == controls and diagram["proposal"]["status"] == "unable_to_solve"
+    assert not diagram["proposal"]["answers"] and diagram["provider_calls"] == 1 and not diagram["verified"]
+    assert len(calls) == 2 and usage()["global"] == 2
+
+
+def test_unconfigured_visual_choice_diagram_returns_an_uncertain_observation(web_client, gemini, monkeypatch):
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, context={**CHOICE_CONTEXT, "diagram_required": True},
+                                        image=IMAGE, recognize_controls=True))["result"]
+    assert body["visual"]["status"] == "uncertain" and body["proposal"]["status"] == "unable_to_solve"
+    assert body["provider_calls"] == 0 and not gemini[0] and usage() == {}
+
+
+def test_visual_diagram_retains_observation_when_review_rejects_answer(web_client, gemini):
+    calls, outputs = gemini
+    outputs.extend([{**VISUAL, "visual": NUMERIC_CONTROLS},
+                    {"status": "inconsistent", "issues": ["La altura no corresponde al sólido."], "missing_information": []}])
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, context={**CONTEXT, "diagram_required": True},
+                                        image=IMAGE, recognize_controls=True))["result"]
+    assert body["visual"] == NUMERIC_CONTROLS
+    assert body["proposal"]["status"] == "unable_to_solve" and not body["proposal"]["answers"]
+    assert len(calls) == 2 and body["provider_calls"] == 2 and not body["verified"]
+
+
+@pytest.mark.parametrize("invalid", [
+    {"coordinates": [120, 200]},
+    {"tools": ["javascript:click()"]},
+    {"tools": ["fraction", "fraction"]},
+    {"field_count": True},
+    {"field_count": 13},
+    {"status": "uncertain"},
+])
+def test_visual_control_output_rejects_raw_actions_and_incoherent_shape(web_client, gemini, invalid):
+    calls, outputs = gemini
+    outputs.append({**PROPOSAL, "visual": {**NUMERIC_CONTROLS, **invalid}})
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, image=IMAGE, recognize_controls=True))
+    assert body["status"] == "error" and body["error"]["code"] == "invalid_output"
+    assert "result" not in body and len(calls) == 1
 
 
 @pytest.mark.parametrize("returned_keys,accepted", [

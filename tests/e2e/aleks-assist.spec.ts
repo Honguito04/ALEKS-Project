@@ -138,6 +138,21 @@ test('con captura permite un MathML no admitido sin enviar HTML o habilitar escr
   expect(result.blocked).toBe(true);expect(result.context).toMatchObject({diagram_required:true,can_fill_integer:false});
   expect(JSON.stringify(result.context)).not.toContain('private.invalid');expect(JSON.stringify(result.context)).not.toContain('<math');
 });
+
+test('la captura ofrece vista previa sin el contenedor habitual si hay un ejercicio visible',async({page})=>{
+  const result=await page.evaluate(async()=>{
+    document.querySelector('#algoPrompt')!.remove();
+    const context=await window.assistContext(document,true);
+    document.querySelector('button.checkAnswer')!.remove();
+    let blocked=false;
+    try {await window.assistContext(document,true);}
+    catch {blocked=true;}
+    return {context,blocked};
+  });
+  expect(result.context).toMatchObject({diagram_required:true,can_fill_integer:false,can_fill_fraction:false,
+    fill_blockers:expect.arrayContaining(['unreadable_prompt'])});
+  expect(result.blocked).toBe(true);
+});
 for(const state of ['changed-prompt','occupied','disabled','aborted','aborted-on-beforeinput','javascript','changed-on-focus'] as const) {
   test(`no escribe con ${state}`,async({page})=>{
     const result=await page.evaluate(async state=>{

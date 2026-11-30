@@ -1,11 +1,20 @@
 import { WRITER_VERSION } from '../../extension/src/writer-version';
 import { beforeEach,afterEach,expect,it,vi } from 'vitest';
 import { WebBridge,BRIDGE_PORT,type BridgeDependencies } from '../../extension/src/web-bridge';
+import { captureAleksImage } from '../../extension/src/aleks-visual-capture';
+import { visualObservationSchema } from '../../extension/src/shared';
+import type { z } from 'zod';
+
+vi.mock('../../extension/src/aleks-visual-capture',()=>({captureAleksImage:vi.fn()}));
 
 const ORIGIN='https://demo.example.test';
 const fingerprint='a'.repeat(64);
 const context={fingerprint,statement:'Hay 4 participantes y dos premios por puestos.',fields:[{key:'answer',label:'Respuesta'}],diagram_required:false,can_fill_integer:true,can_fill_fraction:true,fill_blockers:[]};
 const limits={maxExercises:1,maxMinutes:1,maxAICalls:4};
+const image='data:image/jpeg;base64,/9j//9k=';
+type VisualObservation=z.infer<typeof visualObservationSchema>;
+const numericObservation:VisualObservation={status:'recognized',family:'numeric',field_count:1,option_count:0,tools:[]};
+const capture=vi.mocked(captureAleksImage);
 const event=()=>{const listeners:((...args:any[])=>void)[]=[];return {addListener:(fn:any)=>listeners.push(fn),emit:(...args:any[])=>listeners.forEach(fn=>fn(...args))};};
 let bridge:WebBridge,deps:BridgeDependencies,events:any,storage:Record<string,any>,fetcher:ReturnType<typeof vi.fn>;
 let active:number,focused:boolean,answerContext:any,posted:number;
@@ -21,6 +30,9 @@ function port(overrides:Record<string,unknown>={}) {
 async function connect(id=7) {const p=port();expect((await p.request('connect',{writerVersion:WRITER_VERSION,token:'x'.repeat(43)})).ok).toBe(true);expect((await p.request('bind',{tabId:id})).ok).toBe(true);return p;}
 beforeEach(()=>{
   events={connections:event(),updated:event(),removed:event(),permissions:event(),alarms:event()};storage={};active=7;focused=true;answerContext=context;posted=0;
+  capture.mockReset().mockImplementation(async(_id,guard)=>{
+    await guard();await guard();return image;
+  });
   vi.stubGlobal('chrome',{
     runtime:{onConnectExternal:events.connections,getPlatformInfo:async()=>({})},
     tabs:{onUpdated:events.updated,onRemoved:events.removed,query:async(q:any)=>q.active?[tab(active)]:[tab(7),tab(8)]},
@@ -29,7 +41,7 @@ beforeEach(()=>{
     storage:{session:{get:async()=>structuredClone(storage),set:async(v:any)=>{Object.assign(storage,structuredClone(v));}}}
   });
   deps={tab:async id=>tab(id),attach:vi.fn(async()=>({})),send:vi.fn(async(_id,type)=>type==='assistContext'?structuredClone(context):{}),
-    deliver:vi.fn(async()=>({status:'accepted'})),cancel:vi.fn(async()=>{}),setNative:vi.fn(),legacyBusy:()=>false,focus:async id=>{active=id;}};
+    deliver:vi.fn(async()=>({status:'accepted'})),cancel:vi.fn(async()=>{}),setNative:vi.fn(),legacyBusy:()=>false,focus:vi.fn(async id=>{active=id;})};
   fetcher=vi.fn(async(url:string,init?:RequestInit)=>{
     if(url.endsWith('/session'))return Response.json({user:{id:'a'},expires_at:Date.now()/1000+3600});
     if(init?.method==='POST'){posted++;answerContext=JSON.parse(String(init.body)).context;return Response.json({id:crypto.randomUUID()});}
@@ -197,7 +209,7 @@ it('exige una vista previa y conserva la entrega de opciones si cambia su orden'
   const start={fingerprint,limits,nativeKeyboard:true};
   expect(await p.request('start',start)).toMatchObject({ok:false,error:expect.stringContaining('vista previa vigente')});
   expect(deps.deliver).not.toHaveBeenCalled();
-  const preview=await p.request('preview',{includeImage:true});
+  const preview=await p.request('preview');
   expect(preview.ok,preview.error).toBe(true);
   expect(answerContext.choice).toEqual(choiceContext.choice);
   expect(answerContext).not.toHaveProperty('can_select_options');
@@ -224,7 +236,7 @@ it.each([
 ])('no consulta al proveedor si las opciones no se leen como texto suficiente',async observed=>{
   vi.mocked(deps.send).mockResolvedValue(observed);
   const p=await connect();
-  expect(await p.request('preview',{includeImage:true})).toMatchObject({ok:false});
+  expect(await p.request('preview')).toMatchObject({ok:false});
   expect(posted).toBe(0);
 });
 
@@ -301,14 +313,147 @@ it('cambio de ejercicio entre autorización y consulta no consume IA ni escribe'
   expect(posted).toBe(0);expect(deps.deliver).not.toHaveBeenCalled();
 });
 
-it.each(['tab','exercise'])('captura descarta imagen cuando cambia %s antes de enviarla',async change=>{
-  const p=await connect();await p.request('read');
-  (chrome.tabs as any).captureVisibleTab=async()=>{
+function useVisual(visual=numericObservation,visualCalls?:1) {
+  const original=fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async(url:string,init?:RequestInit)=>{
+    const response=await original(url,init);
+    if(url.includes('/jobs/') && init?.method==='GET') {
+      const body=await response.json();
+      return Response.json({...body,result:{...body.result,visual,...(visualCalls?{visual_calls:visualCalls}:{})}});
+    }
+    return response;
+  });
+}
+
+it('solo captura con consentimiento y reutiliza la vista previa visual al iniciar',async()=>{
+  useVisual();
+  const p=await connect();
+  const start={fingerprint,limits,nativeKeyboard:true,includeImage:true};
+  expect(await p.request('read')).toMatchObject({ok:true,value:{context:{fingerprint}}});
+  expect(await p.request('start',start)).toMatchObject({ok:false});
+  expect(capture).not.toHaveBeenCalled();
+  expect(posted).toBe(0);
+
+  const read=await p.request('read',{includeImage:true});
+  expect(read).toMatchObject({ok:true,value:{context:{fingerprint},proposal:{result:{visual:numericObservation}}}});
+  expect(capture).toHaveBeenCalledExactlyOnceWith(7,expect.any(Function));
+  const upload=fetcher.mock.calls.find(([url,init])=>url.endsWith('/jobs') && init?.method==='POST');
+  expect(JSON.parse(String(upload?.[1]?.body))).toEqual({image,recognize_controls:true,
+    context:{fingerprint,statement:context.statement,fields:context.fields,diagram_required:false,can_fill_integer:true}});
+  expect((await p.request('start',{...start,proposalId:read.value.proposal.id})).ok).toBe(true);
+  await vi.waitFor(()=>expect(p.replies.some(reply=>reply.value?.automation?.accepted===1)).toBe(true));
+  expect(deps.deliver).toHaveBeenCalledExactlyOnceWith(7,'automationSubmit',
+    {fingerprint,value:'12',runId:expect.any(String)},expect.any(Function));
+  expect(posted).toBe(1);
+  expect(capture).toHaveBeenCalledTimes(1);
+});
+
+it('lee nuevamente con captura al confirmar el avance autorizado del recorrido visual',async()=>{
+  useVisual();
+  const nextFingerprint='b'.repeat(64);
+  let advanced=false;
+  vi.mocked(deps.send).mockImplementation(async(_id,type)=>{
+    if(type==='automationNext')advanced=true;
+    return type==='assistContext'?{...context,fingerprint:advanced?nextFingerprint:fingerprint}:{};
+  });
+  const p=await connect();
+  const read=await p.request('read',{includeImage:true});
+  expect(read.ok,read.error).toBe(true);
+  expect((await p.request('start',{fingerprint,limits:{...limits,maxExercises:2},
+    nativeKeyboard:true,includeImage:true,proposalId:read.value.proposal.id})).ok).toBe(true);
+  await vi.waitFor(()=>expect(p.replies.some(reply=>reply.value?.automation?.accepted===2)).toBe(true));
+  expect(deps.send).toHaveBeenCalledWith(7,'automationNext',expect.anything(),expect.any(Function));
+  expect(capture).toHaveBeenCalledTimes(2);
+  expect(capture.mock.calls.map(([id])=>id)).toEqual([7,7]);
+  expect(deps.focus).toHaveBeenCalledTimes(2);
+  expect(posted).toBe(2);
+  expect(vi.mocked(deps.deliver).mock.calls.map(([, ,payload])=>payload.fingerprint)).toEqual([fingerprint,nextFingerprint]);
+});
+
+it.each<VisualObservation>([
+  {...numericObservation,field_count:2},
+  {...numericObservation,family:'choice',field_count:0,option_count:3},
+  {...numericObservation,status:'uncertain',family:'unknown',field_count:0},
+])('mantiene la vista previa y bloquea la entrega por observación visual incompatible %j',async visual=>{
+  useVisual(visual);
+  const p=await connect();
+  const preview=await p.request('preview',{includeImage:true});
+  expect(preview).toMatchObject({ok:true,value:{proposal:{result:{visual}}}});
+  expect(await p.request('start',{fingerprint,limits,nativeKeyboard:true,includeImage:true,proposalId:preview.value.proposal.id}))
+    .toMatchObject({ok:false});
+  expect(deps.deliver).not.toHaveBeenCalled();
+  expect(posted).toBe(1);
+});
+
+it('automatiza las opciones de la pestaña cuando coincide su cantidad con la captura',async()=>{
+  useChoice();
+  const visual={...numericObservation,family:'choice' as const,field_count:0,option_count:3};
+  useVisual(visual);
+  const p=await connect();
+  const read=await p.request('read',{includeImage:true});
+  expect(read).toMatchObject({ok:true,value:{proposal:{result:{visual}}}});
+  expect(await p.request('start',{fingerprint,limits,nativeKeyboard:true,includeImage:true,proposalId:read.value.proposal.id}))
+    .toMatchObject({ok:true});
+  await vi.waitFor(()=>expect(deps.deliver).toHaveBeenCalledExactlyOnceWith(7,'automationSubmitChoice',
+    {fingerprint,keys:['option_1','option_3'],runId:expect.any(String)},expect.any(Function)));
+});
+
+it('contabiliza la observación del exponente y conserva la solución exacta de la cuadrática',async()=>{
+  useQuadratic();
+  const visual:VisualObservation={...numericObservation,family:'quadratic',tools:['exponent']};
+  useVisual(visual,1);
+  const p=await connect();
+  const read=await p.request('read',{includeImage:true});
+  expect(read).toMatchObject({ok:true,value:{proposal:{result:{
+    provider:'deterministic',provider_calls:0,visual_calls:1,verified:true,visual,
+  }}}});
+  expect(await p.request('status')).toMatchObject({ok:true,value:{providerCalls:1}});
+  expect(await p.request('start',{fingerprint,limits,nativeKeyboard:true,includeImage:true,proposalId:read.value.proposal.id}))
+    .toMatchObject({ok:true});
+  await vi.waitFor(()=>expect(deps.deliver).toHaveBeenCalledExactlyOnceWith(7,'automationSubmitQuadratic',
+    {fingerprint,value:'x^2+7x+10',runId:expect.any(String)},expect.any(Function)));
+});
+
+it('bloquea el dibujo manual y automático cuando la captura no reconoce la curva',async()=>{
+  useCheckedParabola();
+  useVisual({...numericObservation,family:'graph',field_count:0,tools:['pencil']},1);
+  const p=await connect();
+  const read=await p.request('read',{includeImage:true});
+  expect(read.ok,read.error).toBe(true);
+  const proposalId=read.value.proposal.id;
+  expect(await p.request('draw',{proposalId})).toMatchObject({ok:false});
+  expect(await p.request('start',{fingerprint,limits,nativeKeyboard:true,includeImage:true,proposalId}))
+    .toMatchObject({ok:false});
+  expect(deps.deliver).not.toHaveBeenCalled();
+});
+
+it.each(['tab','window','exercise'])('captura descarta imagen cuando cambia %s antes de enviarla',async change=>{
+  const p=await connect();
+  capture.mockImplementationOnce(async(_id,guard)=>{
+    await guard();
     if(change==='tab')active=8;
-    else (deps.send as any).mockResolvedValue({...context,fingerprint:'b'.repeat(64)});
-    return 'data:image/jpeg;base64,AAAA';
-  };
-  expect((await p.request('preview',{includeImage:true})).ok).toBe(false);
+    if(change==='window')focused=false;
+    if(change==='exercise')vi.mocked(deps.send).mockResolvedValue({...context,fingerprint:'b'.repeat(64)});
+    return image;
+  });
+  expect((await p.request('read',{includeImage:true})).ok).toBe(false);
+  expect(capture).toHaveBeenCalledTimes(1);
+  expect(posted).toBe(0);expect(deps.deliver).not.toHaveBeenCalled();
+});
+
+it('detiene una captura pendiente sin enviar la imagen tardía',async()=>{
+  const p=await connect();
+  let finishCapture!:()=>void;
+  capture.mockImplementationOnce(async(_id,guard)=>{
+    await guard();
+    await new Promise<void>(resolve=>{finishCapture=resolve;});
+    return image;
+  });
+  const pending=p.request('read',{includeImage:true});
+  await vi.waitFor(()=>expect(finishCapture).toBeTypeOf('function'));
+  expect((await p.request('stop')).ok).toBe(true);
+  finishCapture();
+  expect((await pending).ok).toBe(false);
   expect(posted).toBe(0);expect(deps.deliver).not.toHaveBeenCalled();
 });
 

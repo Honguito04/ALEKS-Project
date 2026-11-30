@@ -6,7 +6,7 @@ La automatización requiere **Chrome de escritorio 116 o posterior**, la extensi
 
 ## Actualización de versiones
 
-La conexión muestra **Web 0.6.4 · Extensión 0.6.4** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
+La conexión muestra **Web 0.6.5 · Extensión 0.6.5** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
 
 ## Primera prueba en Windows
 
@@ -35,13 +35,19 @@ La vista previa es una consulta manual: consume cuota de la cuenta y aparece en 
 
 Al alcanzar un límite no se pulsa Siguiente. Para otro recorrido, avanza manualmente en ALEKS, vuelve a leer desde la web y autoriza nuevos límites. Reconectar no recupera automáticamente una entrega ni vuelve a enviarla. La sesión de Chrome conserva las huellas ya enviadas por pestaña para impedir duplicados. Hay una vinculación por sesión web: conectar desde otra pestaña web con la misma sesión revoca el vínculo anterior. Varias pestañas ALEKS pueden estar abiertas; solo actúa sobre la vinculada.
 
-La escritura automática admite enteros, decimales y fracciones reducidas, incluidos valores negativos. Cada componente admite hasta doce dígitos. La extensión comprueba todos los recuadros antes de verificar. Para tres o más recuadros, se requiere que estén en una misma tabla rectangular reconocible, con un máximo de doce campos. Los sufijos fijos, como `hora(s)`, conservan sus comprobaciones. Los botones reconocidos de cm, cm² o cm³ permiten seleccionar y comprobar la unidad. Puedes autorizar una captura de la pestaña para consultar una vista previa aunque la lectura del enunciado falle. Esa consulta sirve para revisión manual cuando el formato sigue siendo incompatible. [Catálogo de formatos](FORMATOS_ALEKS.md)
+La escritura automática admite enteros, decimales y fracciones reducidas, incluidos valores negativos. Cada componente admite hasta doce dígitos. La extensión comprueba todos los recuadros antes de verificar. Para tres o más recuadros, se requiere que estén en una misma tabla rectangular reconocible, con un máximo de doce campos. Los sufijos fijos, como `hora(s)`, conservan sus comprobaciones. Los botones reconocidos de cm, cm² o cm³ permiten seleccionar y comprobar la unidad. [Catálogo de formatos](FORMATOS_ALEKS.md)
 
 La versión 0.5.3 reconoce la tabla aportada de dos filas con `P(A) =` y `P(B) =`: contrasta la etiqueta de cada input con el MathML de su fila, sin depender de los IDs dinámicos. La vista previa muestra cada resultado junto al suceso correspondiente. Si el enunciado pide explícitamente la probabilidad de cada suceso y faltan sus recuadros, la consulta conserva los resultados separados, pero la autorización indica el motivo del bloqueo. Las etiquetas incompatibles o un cambio de identidad durante la escritura impiden entregar. Otros diseños de tabla necesitan su propio HTML para adaptar y probar el reconocimiento.
 
 La vista previa identifica los valores con etiquetas breves, como `P(A): 13/18` y `P(B): 1/2`. Los dos recuadros de una actividad cuentan como un ejercicio completo.
 
 Para el enunciado «Escribir una función cuadrática f cuyos ceros sean …», la vista previa calcula la función mónica a partir de los dos ceros enteros. El recorrido requiere un recuadro vacío, el botón de exponente visible y habilitado, la vista previa comprobada y el permiso **Usar teclado de Chrome**. La extensión usa la tecla `^` y comprueba la posición elevada del 2 y todos los términos antes de verificar. Si el botón no se detecta, el diagnóstico de controles incluye sus conteos. [Manual de ALEKS, § 4.5](https://www.aleks.com/manual/pdf/educators.pdf)
+
+## Capturas automáticas
+
+Vincula la pestaña ALEKS y activa **Usar capturas automáticas de ALEKS**. Pulsa **Leer actividad ALEKS** con el ejercicio visible y DevTools cerrado. Chrome activa esa pestaña y captura el área visible con el permiso de depuración de la extensión. El servidor puede enviar la captura a Gemini. La lectura prepara la vista previa y muestra los recuadros, opciones o herramientas reconocidos. Cada análisis de Gemini consume una llamada, incluso cuando el resultado matemático se obtiene de un cálculo exacto.
+
+La escritura y la selección se autorizan aparte. La extensión compara los controles de la imagen con el editor de la pestaña vinculada y comprueba la respuesta escrita o marcada antes de verificar. Al avanzar durante un recorrido, vuelve a capturar el nuevo ejercicio si ALEKS sigue en primer plano. Si falta un editor compatible, la vista previa y el diagnóstico siguen disponibles para revisión manual.
 
 Desde 0.5.5, la plantilla de dos lanzamientos de un dado se calcula sin consultar la IA cuando el texto y los dos sucesos se reconocen. El cálculo enumera los 36 pares de lanzamientos y cuenta una sola vez cada par que satisface un suceso. Por ejemplo, «divisible entre 2 o 6 (o ambos)» da 18 de 36, o 1/2.
 
