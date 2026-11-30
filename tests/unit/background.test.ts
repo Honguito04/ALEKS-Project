@@ -42,6 +42,71 @@ const content=():chrome.runtime.MessageSender=>({id,url,tab:{id:7,url,index:0,ac
 async function send(message:Record<string,unknown>,sender:chrome.runtime.MessageSender=ui):Promise<any> {
   return new Promise(resolve=>{if(listener(message,sender,resolve)!==true)resolve(undefined);});
 }
+it('limita los pasos de una herramienta descubierta al documento autorizado y a su escritura', async () => {
+  const origin='https://bridge.example.test', documentId='aleks-palette-document', fingerprint='b'.repeat(64);
+  const palette=[{key:'tool_1',label:'Pi'}], plan=[{digits:'2'},{tool:'tool_1',insert:'π'}];
+  url=ALEKS_ACTIVITY+'/palette-fixture';
+  const context={fingerprint,statement:'Introduce el doble de pi.',fields:[{key:'answer',label:'Respuesta'}],
+    diagram_required:false,can_fill_integer:true,fill_blockers:[],palette};
+  let accept!:(port:chrome.runtime.Port)=>void, receive!:(message:unknown)=>void, closed!:()=>void;
+  const replies:any[]=[];
+  chrome.runtime.onConnectExternal={addListener:(fn:typeof accept)=>{accept=fn;}} as any;
+  chrome.scripting.executeScript=vi.fn(async()=>[{documentId,frameId:0}]) as any;
+  chrome.windows.update=vi.fn(async()=>({id:1,focused:true})) as any;
+  chrome.tabs.update=vi.fn(async()=>({id:7,url,active:true,windowId:1})) as any;
+  nativeCommand.mockImplementation(async (_target, method)=>method==='Page.captureScreenshot'?{data:'/9j//9k='}:undefined);
+  fetchMock.mockImplementation(async (path:string, options?:RequestInit)=>{
+    if(path.endsWith('/session'))return Response.json({user:{id:'account'}});
+    if(options?.method==='DELETE')return new Response(null,{status:204});
+    if(options?.method==='POST')return Response.json({id:crypto.randomUUID()});
+    return Response.json({status:'completed',result:{fingerprint,model:'test',provider:'gemini',provider_calls:1,verified:false,
+      visual:{status:'recognized',family:'unsupported',field_count:0,option_count:0,tools:[],plan},
+      proposal:{status:'proposed',answers:[{field_key:'answer',value:'2π',unit:''}],explanation:'Doble de pi.',missing_information:[]}}});
+  });
+  tabsSend.mockImplementation(async (_id:number, message:Record<string,unknown>, options?:chrome.tabs.MessageSendOptions)=>{
+    if(message.type==='assistContext')return {ok:true,data:context};
+    if(message.type!=='applyToolPlan')return {ok:true,data:true};
+    expect(options?.documentId).toBe(documentId);
+    expect(message).toMatchObject({fingerprint,plan,palette});
+    const sender={...content(),documentId};
+    const check={scope:'content',type:'paletteCheck',writeId:message.nativeWriteId};
+    const type={...check,type:'nativeType',fieldIndex:0};
+    expect((await send(type,sender)).ok).toBe(false);
+    expect((await send({...check,step:0},{...sender,documentId:'other-document'})).ok).toBe(false);
+    expect((await send({...check,step:0},sender)).ok).toBe(true);
+    expect((await send(type,sender)).ok).toBe(true);
+    expect((await send({...check,step:1},sender)).ok).toBe(true);
+    expect((await send({...check,step:2},sender)).ok).toBe(true);
+    return {ok:true,data:{written:true,display:'2π'}};
+  });
+  vi.stubGlobal('__BRIDGE_WEB_ORIGIN__',origin);
+  vi.stubGlobal('__TEST_LEGACY_EXTENSION__',false);
+  vi.resetModules();
+  await import('../../extension/src/background');
+  accept({name:'aleks-web-bridge-v1',sender:{url:origin+'/app/',origin,frameId:0,documentId:'web-document',tab:{id:99,url:origin+'/app/'}},
+    onMessage:{addListener:(fn:typeof receive)=>{receive=fn;}},onDisconnect:{addListener:(fn:typeof closed)=>{closed=fn;}},
+    postMessage:(message:unknown)=>replies.push(message),disconnect:()=>closed()} as any);
+  async function command(name:string,data:Record<string,unknown>={}) {
+    const requestId=crypto.randomUUID();
+    receive({requestId,command:name,...data});
+    await vi.waitFor(()=>expect(replies.some(reply=>reply.requestId===requestId)).toBe(true));
+    return replies.find(reply=>reply.requestId===requestId);
+  }
+  try {
+    expect((await command('connect',{writerVersion:WRITER_VERSION,token:'x'.repeat(43)})).ok).toBe(true);
+    expect((await command('bind',{tabId:7})).ok).toBe(true);
+    const read=await command('read',{includeImage:true});
+    expect(read.ok,read.error).toBe(true);
+    const applied=await command('applyTools',{proposalId:read.value.proposal.id});
+    expect(applied.ok,applied.error).toBe(true);
+    expect(nativeCommand.mock.calls.filter(call=>call[2]?.type==='keyDown').map(call=>call[2].key)).toEqual(['2']);
+    expect(adapterCalls('applyToolPlan')).toHaveLength(1);
+    expect(adapterCalls('automationSubmit')).toHaveLength(0);
+  } finally {
+    closed?.();
+    vi.stubGlobal('__BRIDGE_WEB_ORIGIN__',undefined);
+  }
+});
 it('en producción ni el panel ni una sesión local previa pueden consultar Ollama o arrancar el simulador',async()=>{
   vi.resetModules();vi.stubGlobal('__TEST_LEGACY_EXTENSION__',false);
   await import('../../extension/src/background');

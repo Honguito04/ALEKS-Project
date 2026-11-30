@@ -153,6 +153,50 @@ test('la captura ofrece vista previa sin el contenedor habitual si hay un ejerci
     fill_blockers:expect.arrayContaining(['unreadable_prompt'])});
   expect(result.blocked).toBe(true);
 });
+
+for (const mode of ['expected', 'wrong-glyph', 'replaced-button'] as const) {
+  test(`comprueba el símbolo de una herramienta recién descubierta en ALEKS (${mode})`, async ({page}) => {
+    const result = await page.evaluate(async mode => {
+      const menu = document.querySelector('.aleks-editor-menu')!;
+      const button = document.createElement('button');
+      button.id = 'menubar_undefined_0_ansed_infinity';
+      button.setAttribute('aria-label', 'Infinito');
+      button.textContent = '∞';
+      menu.append(button);
+      let submitted = 0;
+      document.querySelector('.checkAnswer')!.addEventListener('click', () => {submitted++;});
+      const tree = document.querySelector('.ansed_tree')!;
+      const append = (text: string, left: number) => {
+        const glyph = document.createElement('span');
+        glyph.className = 'AnsedObject';
+        glyph.style.cssText = `position:absolute;left:${left}px;top:3px;height:20px;width:12px`;
+        glyph.textContent = text;
+        tree.append(glyph);
+      };
+      button.onclick = () => append(mode === 'wrong-glyph' ? 'π' : '∞', 2);
+      const context = await window.assistContext(document, true);
+      let authorization = 0, typed = 0, error = '', display = '';
+      try {
+        const result = await window.applyPalettePlan(document, context.fingerprint,
+          [{tool:'tool_1',insert:'∞'}, {digits:'2'}], new AbortController().signal, async () => {
+            if (++authorization === 1 && mode === 'replaced-button') button.replaceWith(button.cloneNode(true));
+          }, async (value, guard) => {
+            await guard();
+            typed++;
+            append(value, 14);
+          }, context.palette!);
+        display = result.display;
+      } catch (reason) {
+        error = String(reason);
+      }
+      return {palette:context.palette, display, error, authorization, typed, submitted};
+    }, mode);
+    expect(result.palette).toEqual([{key:'tool_1',label:'Infinito'}]);
+    expect(result.submitted).toBe(0);
+    if (mode === 'expected') expect(result).toMatchObject({display:'∞2',authorization:3,typed:1,error:''});
+    else expect(result).toMatchObject({display:'',typed:0,error:expect.stringMatching(/se detuvo|resultado esperado/iu)});
+  });
+}
 for(const state of ['changed-prompt','occupied','disabled','aborted','aborted-on-beforeinput','javascript','changed-on-focus'] as const) {
   test(`no escribe con ${state}`,async({page})=>{
     const result=await page.evaluate(async state=>{

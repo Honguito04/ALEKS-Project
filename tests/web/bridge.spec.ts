@@ -21,8 +21,8 @@ test.beforeAll(async({request})=>{
 
 const graphStatement='Traza la gráfica de y = (x + 5)^2 + 1.';
 const quadraticStatement='Escribir una función cuadrática f cuyos ceros sean −5 y −2.';
-async function prepare(page: Page, options:{version?:string;legacy?:boolean;fields?:number;decimal?:boolean;events?:boolean;blocked?:boolean;graph?:boolean;graphUnverified?:boolean;choice?:string;quadratic?:boolean;visualConflict?:boolean}={}) {
-  await page.addInitScript(({version,legacy,fields,decimal,events,blocked,graph,graphUnverified,graphStatement,choice,quadratic,quadraticStatement,visualConflict}) => {
+async function prepare(page: Page, options:{version?:string;legacy?:boolean;fields?:number;decimal?:boolean;events?:boolean;blocked?:boolean;graph?:boolean;graphUnverified?:boolean;choice?:string;quadratic?:boolean;visualConflict?:boolean;toolPlan?:boolean}={}) {
+  await page.addInitScript(({version,legacy,fields,decimal,events,blocked,graph,graphUnverified,graphStatement,choice,quadratic,quadraticStatement,visualConflict,toolPlan}) => {
     const context = choice ? {
       fingerprint:'a'.repeat(64), statement:'Marcar cada proposición que sea verdadera.',
       fields:[{key:'answer',label:'Opciones a marcar'}],diagram_required:false,can_fill_integer:false,
@@ -42,13 +42,14 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
     } : {
       fingerprint:'a'.repeat(64), statement:'Hay 4 nadadores y dos premios por puestos distintos.',
       fields:events?[{key:'field_1',label:'P(A): La suma es mayor que 9.'},{key:'field_2',label:'P(B): La suma es divisible entre 2 o 6 (o ambos).'}]:fields>1?Array.from({length:fields},(_,index)=>({key:`field_${index+1}`,label:`Recuadro ${index+1}`})):[{key:'answer',label:'Número de maneras'}], diagram_required:false,can_fill_integer:!blocked,can_fill_fraction:!blocked,fill_blockers:blocked?['editor_missing']:[],
-      ...(blocked?{response_controls:{tables:1,draggable:3}}:{}) };
+      ...(blocked?{response_controls:{tables:1,draggable:3}}:{}),
+      ...(toolPlan?{palette:[{key:'tool_1',label:'Infinito'}]}:{}) };
     const exact=(graph && !graphUnverified)||events||quadratic;
     const answers=choice?[{field_key:'answer',value:choice,unit:''}]
       :graph?[{field_key:'answer',value:'(-5, 1), (-7, 5), (-6, 2), (-4, 2), (-3, 5)',unit:''}]
       :quadratic?[{field_key:'answer',value:'x^2+7x+10',unit:''}]
       :events?[{field_key:'field_2',value:'1/2',unit:''},{field_key:'field_1',value:'1/6',unit:''}]
-      :context.fields.map(field=>({field_key:field.key,value:decimal?'169,56':'12',unit:decimal?'cm²':''}));
+      :context.fields.map(field=>({field_key:field.key,value:toolPlan?'∞':decimal?'169,56':'12',unit:decimal?'cm²':''}));
     const proposal = {id:'00000000-0000-4000-8000-000000000021',context,
       result:{fingerprint:context.fingerprint,model:exact?'':'mock-gemini',provider:exact?'deterministic':'gemini',provider_calls:exact?0:1,verified:exact,verification:graph && exact?'parabola_points':events?'two_dice_events':quadratic?'quadratic_zeros':'none',
         proposal:{status:'proposed',answers,explanation:'Propuesta simulada para probar la interfaz del puente.',missing_information:[]}}};
@@ -60,7 +61,9 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
         : quadratic ? { status:'recognized', family:'quadratic', field_count:1, option_count:0, tools:['exponent'] }
         : blocked ? { status:'uncertain', family:'unknown', field_count:0, option_count:0, tools:[] }
         : { status:'recognized', family:'numeric', field_count:fields, option_count:0, tools:decimal?['cm2']:[] };
-      return { ...proposal, result:{ ...proposal.result, visual } };
+      return { ...proposal, result:{ ...proposal.result, visual:{
+        ...visual, ...(toolPlan?{guidance:['Usa el botón Infinito.'],plan:[{tool:'tool_1',insert:'∞'}]}:{})
+      } } };
     }
     let state:any={connected:true,writerVersion:version,providerCalls:0},listeners:((message:any)=>void)[]=[],disconnects:(()=>void)[]=[];
     let deferred:any;
@@ -91,6 +94,7 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
               api.progress({context:undefined,proposal:undefined});
               queueMicrotask(()=>api.emit({requestId:message.requestId,ok:false,error:'No hay un clic de dibujo autorizado para esta pestaña.'}));
               return;
+            case 'applyTools':state={...state,context:undefined,proposal:undefined};value=state;break;
             case 'start':state={...state,automation:{id:'00000000-0000-4000-8000-000000000022',phase:'LISTO',active:true,busy:false,canContinue:false,accepted:0,aiCalls:2,started:Date.now(),limits:message.limits,message:'ALEKS activado para usar el teclado.'}};value={automation:state.automation};break;
             case 'stop':state={...state,automation:{...state.automation,phase:'DETENIDO',active:false,busy:false,message:'Detenido por el usuario.'}};value=state;break;
             case 'status':value=state;break;
@@ -99,9 +103,9 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
           queueMicrotask(()=>api.emit({requestId:message.requestId,ok:true,value}));
         }};
     }}}});
-  },{version:options.version??WRITER_VERSION,legacy:options.legacy??false,fields:options.fields??1,decimal:options.decimal??false,events:options.events??false,blocked:options.blocked??false,graph:options.graph??false,graphUnverified:options.graphUnverified??false,graphStatement,choice:options.choice??'',quadratic:options.quadratic??false,quadraticStatement,visualConflict:options.visualConflict??false});
+  },{version:options.version??WRITER_VERSION,legacy:options.legacy??false,fields:options.fields??1,decimal:options.decimal??false,events:options.events??false,blocked:options.blocked??false,graph:options.graph??false,graphUnverified:options.graphUnverified??false,graphStatement,choice:options.choice??'',quadratic:options.quadratic??false,quadraticStatement,visualConflict:options.visualConflict??false,toolPlan:options.toolPlan??false});
   await page.goto('/app/');
-  await page.getByLabel('Correo electrónico').fill(options.graph || options.events || options.choice ? exactAccount : options.decimal || options.quadratic ? decimalAccount : account);
+  await page.getByLabel('Correo electrónico').fill(options.graph || options.events || options.choice ? exactAccount : options.decimal || options.quadratic || options.toolPlan ? decimalAccount : account);
   await page.getByLabel('Contraseña',{exact:true}).fill(password);
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
   await expect(page.getByRole('button',{name:'Cerrar sesión'})).toBeVisible();
@@ -215,6 +219,22 @@ test('las opciones reconocidas en la captura se pueden autorizar sin otra consul
   const commands = await page.evaluate(() => (window as any).bridgeMock.commands as {command:string;includeImage?:boolean}[]);
   expect(commands.filter(command => command.command==='preview')).toHaveLength(0);
   expect(commands.filter(command => command.command==='start')).toMatchObject([{includeImage:true}]);
+});
+
+test('muestra el uso de una herramienta descubierta y permite aplicar la propuesta una vez', async ({ page }) => {
+  await prepare(page, { toolPlan:true });
+  await bindRead(page);
+  const apply = page.getByRole('button', { name:'Aplicar pasos en ALEKS' });
+  await expect(apply).toHaveCount(0);
+  await page.getByRole('checkbox', { name:'Usar capturas automáticas de ALEKS' }).check();
+  await page.getByRole('button', { name:'Leer actividad ALEKS' }).click();
+  await expect(page.getByText('Usa el botón Infinito.')).toBeVisible();
+  await expect(page.getByText('Pulsar Infinito para introducir ∞')).toBeVisible();
+  await apply.click();
+  await expect(page.getByRole('status').filter({hasText:'Respuesta escrita en el recuadro'})).toBeVisible();
+  await expect(apply).toHaveCount(0);
+  const commands = await page.evaluate(() => (window as any).bridgeMock.commands.filter((message:any)=>message.command==='applyTools' || message.command==='start'));
+  expect(commands).toEqual([{command:'applyTools',requestId:expect.any(String),proposalId:'00000000-0000-4000-8000-000000000021'}]);
 });
 
 test('una captura que no coincide con el editor solo deja la propuesta para revisión', async ({ page }) => {

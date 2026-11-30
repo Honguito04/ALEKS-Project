@@ -8,6 +8,8 @@ import { assistContext,fillAssistAnswer,type NativeInput } from './aleks-assist'
 import { drawAleksParabola,type GraphClick } from './aleks-graph';
 import { emptyParabolaContext,parabolaPointsSchema,type PlotPoint } from './parabola-answer';
 import { readAleksPrompt } from './aleks-prompt';
+import { applyPalettePlan } from './aleks-palette';
+import { palettePlanSchema, paletteSchema } from './palette-plan';
 
 declare global { interface Window { __mathAssistantLoaded?:boolean } }
 if(!window.__mathAssistantLoaded) {
@@ -74,6 +76,20 @@ if(!window.__mathAssistantLoaded) {
       if(busy) throw Error('Ya hay una operación en curso');
       busy=true;
       try {
+        if(message.type==='applyToolPlan' && !simulatorURL(location.href)) {
+          const writeId=message.nativeWriteId;
+          if(typeof writeId!=='string' || typeof message.fingerprint!=='string')throw Error('Plan sin autorización de escritura.');
+          const plan=palettePlanSchema.parse(message.plan),typeDigits=nativeWriter(writeId)!;
+          let step=0;
+          assistAbort=new AbortController();
+          return await applyPalettePlan(document,message.fingerprint,plan,assistAbort.signal,
+            async()=>{await rpc('paletteCheck',{writeId,step:step++});},
+            async(value,guard)=>{
+              const action=plan[step-1];
+              if(!action || !('digits' in action) || value!==action.digits)throw Error('Los dígitos cambiaron durante la ejecución del plan.');
+              await typeDigits(guard);
+            },paletteSchema.parse(message.palette));
+        }
         if((message.type==='drawParabola' || message.type==='automationSubmitParabola') && !simulatorURL(location.href)) {
           if(message.type==='automationSubmitParabola' && (!automationId || message.runId!==automationId)) {
             throw Error('Recorrido detenido o reemplazado.');

@@ -10,6 +10,7 @@ import { drawableParabola, emptyParabolaContext } from '../../extension/src/para
 import { choiceAvailable, proposedChoiceKeys, selectedChoiceKeys } from '../../extension/src/choice-answer';
 import { provedQuadratic } from '../../extension/src/quadratic-answer';
 import { visualAutomationBlocker } from '../../extension/src/aleks-visual';
+import { applicablePalettePlan } from '../../extension/src/palette-plan';
 import './bridge.css';
 
 const EXTENSION_ID = 'fjjgjakbpjhhegekcjogilmfheaicjge';
@@ -100,7 +101,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
         pending.current.delete(requestId);
         disconnect('La extensión dejó de responder. El estado anterior ya no es válido; vuelve a vincular la pestaña.');
         reject(new Error('Se agotó la espera de la extensión.'));
-      }, name === 'preview' || (name === 'read' && values.includeImage === true) ? 270000 : 20000);
+      }, name === 'preview' || (name === 'read' && values.includeImage === true) ? 270000 : name === 'applyTools' ? 120000 : 20000);
       pending.current.set(requestId, { resolve: value => resolve(value as T), reject, timer });
       try { current.postMessage({ requestId, command: name, ...values }); }
       catch { clearTimeout(timer); pending.current.delete(requestId); reject(new Error('No se pudo enviar la orden a la extensión.')); }
@@ -167,8 +168,8 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   async function perform(name: string, values: Record<string, unknown> = {}) {
     const epoch = lifecycle.current; const operation = ++action.current;
     setBusy(name); setError(''); setStartDiagnosis(''); setNotice('');
-    if (name === 'read' || name === 'preview' || name === 'draw' || name === 'start') setAuthorized(false);
-    if (name === 'read' || name === 'preview') setSnapshot(previous => previous ? { ...previous, proposal: undefined } : previous);
+    if (['read', 'preview', 'draw', 'applyTools', 'start'].includes(name)) setAuthorized(false);
+    if (['read', 'preview', 'applyTools'].includes(name)) setSnapshot(previous => previous ? { ...previous, proposal: undefined } : previous);
     try {
       if (name === 'list') {
         const available = z.array(tabSchema).max(1000).parse(await command<Tab[]>(name));
@@ -182,7 +183,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
           : name === 'start' ? z.object({ automation: automationSchema }).strict().parse(raw) : snapshotSchema.parse(raw);
         if (epoch !== lifecycle.current || operation !== action.current) return;
         setSnapshot(previous => {
-          if (name === 'bind' || name === 'draw' || name === 'status' || name === 'stop') return value as Snapshot;
+          if (['bind', 'draw', 'applyTools', 'status', 'stop'].includes(name)) return value as Snapshot;
           const update = value as Partial<Snapshot>;
           return { ...previous, ...update,
             ...(name === 'read' ? { proposal: update.proposal } : {}),
@@ -195,12 +196,13 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
           : name === 'read' ? 'Actividad leída por la extensión. Comprueba enunciado, campos y formato.'
           : name === 'preview' ? 'Vista previa lista. No se ha escrito ni enviado ninguna respuesta.'
           : name === 'draw' ? 'ALEKS mostró los cinco puntos y la curva. Pulsa Verificar en ALEKS para entregar.'
+          : name === 'applyTools' ? 'Respuesta escrita en el recuadro. Revísala en la pestaña ALEKS y pulsa Verificar allí para entregarla.'
           : name === 'start' ? 'Recorrido autorizado. Chrome activará ALEKS; mantén esa pestaña enfocada.'
           : name === 'stop' ? 'Se solicitó detener el recorrido y cancelar las consultas pendientes.' : 'Estado actualizado.');
       }
     } catch (reason) {
       if (epoch === lifecycle.current && operation === action.current) {
-        if (name === 'read') setSnapshot(previous => previous ? { ...previous, context: undefined, proposal: undefined } : previous);
+        if (name === 'read' || name === 'applyTools') setSnapshot(previous => previous ? { ...previous, context: undefined, proposal: undefined } : previous);
         setError(reason instanceof Error ? reason.message : 'La extensión rechazó la orden.');
       }
     } finally { if (operation === action.current) setBusy(''); }
@@ -211,6 +213,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   const proposal = currentProposal?.context.fingerprint === context?.fingerprint && Boolean(currentProposal?.result.visual) === includeImage
     ? currentProposal : undefined;
   const visual = proposal?.result.visual;
+  const palettePlan = applicablePalettePlan(proposal);
   const visualBlocker = visualAutomationBlocker(proposal);
   const automation = snapshot?.automation;
   const choice = context?.choice;
@@ -283,7 +286,8 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
     if (!context) return;
     const report = { version: WRITER_VERSION, blockers: context.fill_blockers, diagram: context.diagram_required,
       fields: context.fields.length, graph: Boolean(graphing), selectionMode: choice?.mode,
-      options: choice?.options.length, choice: context.choice_diagnostic, responseControls: controls, powerControl: power, visual };
+      options: choice?.options.length, choice: context.choice_diagnostic, responseControls: controls, powerControl: power,
+      visual: visual && { status: visual.status, family: visual.family, field_count: visual.field_count, option_count: visual.option_count, tools: visual.tools } };
     try {
       await navigator.clipboard.writeText(JSON.stringify(report, null, 2));
       setNotice('Diagnóstico copiado. Puedes compartirlo sin el HTML de la página.');
@@ -339,6 +343,20 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
         <button className="primary" disabled={Boolean(busy) || running} onClick={() => void perform('draw', { proposalId: proposal.id })}>Dibujar parábola en ALEKS</button>
         <p className="field-help">Chrome activará la pestaña ALEKS. Mantenla visible hasta que aparezca la curva y pulsa Verificar allí para entregar.</p>
       </div>}
+      {visual?.guidance?.length ? <section className="bridge-context" aria-labelledby="bridge-guidance">
+        <h3 id="bridge-guidance">Pasos sugeridos por Gemini</h3>
+        <ol>{visual.guidance.map((instruction, index) => <li key={index}>{instruction}</li>)}</ol>
+      </section> : null}
+      {palettePlan && proposal && <section className="bridge-context" aria-labelledby="bridge-tool-plan">
+        <h3 id="bridge-tool-plan">Pasos que aplicará la extensión</h3>
+        <ol>{palettePlan.map((step, index) => <li key={index}>{'digits' in step
+          ? <>Escribir <strong>{step.digits}</strong></>
+          : <>Pulsar <strong>{proposal.context.palette?.find(button => button.key === step.tool)?.label}</strong> para introducir <strong>{step.insert}</strong></>}
+        </li>)}</ol>
+        <p id="bridge-apply-help" className="field-help">Chrome activará la pestaña vinculada y comprobará lo escrito después de cada paso. Podrás revisar y entregar la respuesta en ALEKS.</p>
+        <button className="primary" disabled={Boolean(busy) || running || selected !== String(snapshot?.tab?.id)} aria-describedby="bridge-apply-help"
+          onClick={() => void perform('applyTools', { proposalId: proposal.id })}>Aplicar pasos en ALEKS</button>
+      </section>}
       <div className="bridge-authorization"><h3>Autoriza un recorrido limitado</h3><p className="field-help">{choice ? 'El recorrido marca las opciones propuestas y comprueba la selección completa antes de verificar.' : graphing ? 'El recorrido usa la vista previa comprobada para marcar los cinco puntos, dibujar la curva y verificar tras comprobar ambos.' : power ? 'El recorrido comprueba la función completa y su exponente en el recuadro de ALEKS antes de verificar.' : 'El recorrido admite recuadros numéricos, grupos de opciones reconocidos, parábolas y funciones cuadráticas compatibles.'}</p>
         <fieldset disabled={Boolean(busy) || running} className="bridge-limits">{([
           ['maxExercises', 'Máximo de ejercicios', 100], ['maxMinutes', 'Máximo de minutos', 120], ['maxAICalls', 'Máximo de llamadas IA', 100],

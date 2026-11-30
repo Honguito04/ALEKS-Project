@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { palettePlanSchema,paletteSchema } from './palette-plan';
 import { fixedUnits,type FixedUnit } from './answer-units';
 export const BACKEND = 'http://127.0.0.1:8000';
 export const ALEKS = 'https://latam.aleks.com';
@@ -82,6 +83,7 @@ export const assistContextSchema=z.object({
   diagram_required:z.boolean(),can_fill_integer:z.boolean(),can_fill_fraction:z.boolean().optional(),can_draw_parabola:z.boolean().optional(),
   choice:assistChoiceSchema.optional(),can_select_options:z.boolean().optional(),choice_diagnostic:choiceDiagnosticSchema.optional(),
   response_controls:responseControlsSchema.optional(),
+  palette:paletteSchema.optional(),
   can_fill_quadratic:z.boolean().optional(),
   power_control:z.object({count:z.number().int().nonnegative(),visible:z.number().int().nonnegative(),enabled:z.number().int().nonnegative()}).strict().optional(),
   fixed_unit:z.enum(fixedUnits).optional(),fill_blockers:z.array(fillBlockerSchema).max(fillBlockerSchema.options.length).default([])
@@ -99,7 +101,9 @@ export const visualObservationSchema=z.object({
   field_count:z.number().int().min(0).max(MAX_ASSIST_FIELDS),
   option_count:z.number().int().min(0).max(12),
   tools:z.array(visualTools).max(visualTools.options.length)
-    .refine(tools=>new Set(tools).size===tools.length)
+    .refine(tools=>new Set(tools).size===tools.length),
+  guidance:z.array(z.string().trim().min(1).max(200)).min(1).max(8).optional(),
+  plan:palettePlanSchema.optional(),
 }).strict();
 export const assistResultSchema=z.object({
   fingerprint:z.string().regex(/^[a-f0-9]{64}$/),model:z.string().max(200),provider:z.enum(['ollama','gemini','deterministic']),provider_calls:z.number().int().min(0).max(2),verified:z.boolean(),

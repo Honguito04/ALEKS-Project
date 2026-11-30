@@ -240,6 +240,23 @@ def test_readable_exercise_can_recognize_tools_and_answer_in_one_call(web_client
     assert IMAGE not in json.dumps(body)
 
 
+@pytest.mark.parametrize("tool", ["tool_1", "tool_2"])
+def test_palette_guidance_is_preserved_but_requires_an_observed_tool_to_expose_plan(web_client, gemini, tool):
+    calls, outputs = gemini
+    palette = [{"key": "tool_1", "label": "Infinito"}]
+    plan = [{"tool": tool, "insert": "∞"}]
+    guidance = ["Pulsa el símbolo de infinito en la barra matemática."]
+    outputs.append({**PROPOSAL, "answers": [{"field_key": "answer", "value": "∞", "unit": ""}],
+                    "visual": {**NUMERIC_CONTROLS, "guidance": guidance, "plan": plan}})
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, image=IMAGE, recognize_controls=True, palette=palette))["result"]
+    assert body["visual"]["guidance"] == guidance
+    assert body["visual"].get("plan") == (plan if tool == "tool_1" else None)
+    assert body["provider_calls"] == 1 and len(calls) == 1
+    sent = json.loads(json.loads(calls[0].content)["contents"][0]["parts"][0]["text"])
+    assert sent["palette"] == palette
+
+
 def test_exact_quadratic_keeps_answer_provenance_with_separate_visual_call(web_client, gemini):
     calls, outputs = gemini
     outputs.append(QUADRATIC_CONTROLS)

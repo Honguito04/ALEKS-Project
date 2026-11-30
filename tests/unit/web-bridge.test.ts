@@ -313,17 +313,39 @@ it('cambio de ejercicio entre autorización y consulta no consume IA ni escribe'
   expect(posted).toBe(0);expect(deps.deliver).not.toHaveBeenCalled();
 });
 
-function useVisual(visual=numericObservation,visualCalls?:1) {
+function useVisual(visual=numericObservation,visualCalls?:1,value?:string) {
   const original=fetcher.getMockImplementation()!;
   fetcher.mockImplementation(async(url:string,init?:RequestInit)=>{
     const response=await original(url,init);
     if(url.includes('/jobs/') && init?.method==='GET') {
       const body=await response.json();
-      return Response.json({...body,result:{...body.result,visual,...(visualCalls?{visual_calls:visualCalls}:{})}});
+      const result={...body.result,visual,...(visualCalls?{visual_calls:visualCalls}:{})};
+      if(value)result.proposal.answers[0].value=value;
+      return Response.json({...body,result});
     }
     return response;
   });
 }
+
+it.each(['match','changed-inventory','wrong-value'])('aplica una sola vez un símbolo descubierto por Gemini (%s)',async mode=>{
+  const palette=[{key:'tool_1',label:'Infinito'}];
+  vi.mocked(deps.send).mockResolvedValue({...context,palette});
+  vi.mocked(deps.deliver).mockResolvedValue({written:true,display:'∞'});
+  const plan=[{tool:'tool_1',insert:'∞'}];
+  useVisual({...numericObservation,plan,guidance:['Usa el botón Infinito.']},undefined,mode==='wrong-value'?'π':'∞');
+  const p=await connect();
+  const read=await p.request('read',{includeImage:true});
+  expect(read.ok,read.error).toBe(true);
+  const post=fetcher.mock.calls.find(([, init])=>init?.method==='POST');
+  expect(JSON.parse(post?.[1]?.body as string)).toMatchObject({image,recognize_controls:true,palette});
+  if(mode==='changed-inventory')vi.mocked(deps.send).mockResolvedValue({...context,palette:[{key:'tool_1',label:'Pi'}]});
+  const proposalId=read.value.proposal.id;
+  expect((await p.request('applyTools',{proposalId})).ok).toBe(mode==='match');
+  expect((await p.request('applyTools',{proposalId})).ok).toBe(false);
+  if(mode==='match')expect(deps.deliver).toHaveBeenCalledExactlyOnceWith(7,'applyToolPlan',
+    {fingerprint,plan,palette},expect.any(Function));
+  else expect(deps.deliver).not.toHaveBeenCalled();
+});
 
 it('solo captura con consentimiento y reutiliza la vista previa visual al iniciar',async()=>{
   useVisual();

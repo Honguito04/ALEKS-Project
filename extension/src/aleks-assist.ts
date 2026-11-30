@@ -10,6 +10,7 @@ import { inspectParabolaGrid,isEmptyParabolaGrid } from './aleks-graph';
 import { aleksChoiceDiagnostics, inspectAleksChoice } from './aleks-choice';
 import { numericAnswerTable } from './aleks-numeric-table';
 import { inspectResponseControls } from './response-controls';
+import { inspectPalette } from './aleks-palette';
 import { inspectPowerControl,readQuadraticEditor } from './aleks-power-editor';
 import { quadraticForZeros } from './quadratic-answer';
 
@@ -133,6 +134,7 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   const canDraw=Boolean(graph && isEmptyParabolaGrid(graph) && !fill_blockers.includes('result_present'));
   const canSelect=Boolean(choiceEditor && fill_blockers.length===0);
   const canFillQuadratic=quadratic && fill_blockers.length===0;
+  const palette=allowImage?inspectPalette(document):undefined;
   // Cuando la lectura estructurada falla, el texto/MathML se usa solo en el
   // hash local. La IA recibe la captura elegida, sin HTML o enlaces de sesión.
   const fallback=readable?undefined:[prompt.status,prompts.length,...prompts.slice(0,2).map(node=>
@@ -147,6 +149,7 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   const fingerprint=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source)))].map(value=>value.toString(16).padStart(2,'0')).join('');
   return assistContextSchema.parse({fingerprint,statement:readable?(tableFits?`${prompt.statement}\n${table.description}`:prompt.statement):'No fue posible leer el enunciado como texto estructurado. Interpreta únicamente el ejercicio visible en la captura adjunta; si faltan datos, indícalo.',
     fields,diagram_required:!readable || Boolean(prompt.diagramReferenceDetected),can_fill_integer,can_fill_fraction,fill_blockers,
+    ...(palette?{palette}:{}),
     ...(graphing?{can_draw_parabola:canDraw}:{}),
     ...(choiceEditor?{choice:choiceEditor.choice,can_select_options:canSelect}:{}),
     ...(choiceExpected && diagnosis?{choice_diagnostic:diagnosis}:{}),

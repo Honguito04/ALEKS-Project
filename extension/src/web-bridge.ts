@@ -8,6 +8,7 @@ import { drawableParabola,emptyParabolaContext } from './parabola-answer';
 import { choiceAvailable,choiceIdentity,selectedChoiceKeys } from './choice-answer';
 import { captureAleksImage } from './aleks-visual-capture';
 import { visualAutomationBlocker } from './aleks-visual';
+import { applicablePalettePlan } from './palette-plan';
 
 declare const __BRIDGE_WEB_ORIGIN__:string;
 export const BRIDGE_WEB_ORIGIN=typeof __BRIDGE_WEB_ORIGIN__==='string'?__BRIDGE_WEB_ORIGIN__:'';
@@ -20,6 +21,7 @@ export const bridgeCommandSchema=z.discriminatedUnion('command',[
   z.object({...base,command:z.literal('read'),includeImage:z.boolean().optional()}).strict(),
   z.object({...base,command:z.literal('preview'),includeImage:z.boolean().optional()}).strict(),
   z.object({...base,command:z.literal('draw'),proposalId:z.uuid()}).strict(),
+  z.object({...base,command:z.literal('applyTools'),proposalId:z.uuid()}).strict(),
   z.object({...base,command:z.literal('start'),fingerprint:z.string().regex(/^[a-f0-9]{64}$/),
     limits:automationLimitsSchema,nativeKeyboard:z.literal(true),proposalId:z.uuid().optional(),includeImage:z.boolean().optional()}).strict(),
   z.object({...base,command:z.literal('stop')}).strict(),
@@ -205,15 +207,17 @@ export class WebBridge {
       image=await captureAleksImage(t.id,guard);
       const captured=await this.read(c,epoch,true);
       if(captured.fingerprint!==context.fingerprint)throw Error('El ejercicio cambió durante la captura. No se consultó IA.');
+      if(JSON.stringify(captured.palette)!==JSON.stringify(context.palette))throw Error('La barra de herramientas cambió durante la captura. No se consultó IA.');
       await guard();
     }
-    const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,response_controls,fixed_unit,can_fill_quadratic,power_control,...modelContext}=context;
+    const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,response_controls,fixed_unit,can_fill_quadratic,power_control,palette,...modelContext}=context;
     let remote:string|undefined,reported=0,started=false,settled=false;
     const account=(calls:unknown)=>{if(typeof calls==='number' && Number.isInteger(calls) && calls>reported && calls<=2){c.providerCalls+=calls-reported;reported=calls;this.progress(c);}};
     try {
       this.assert(c,epoch);
       started=true;
-      const created=await this.request(c,'/jobs','POST',{context:modelContext,...(image?{image,recognize_controls:true}:{})});
+      const created=await this.request(c,'/jobs','POST',{context:modelContext,
+        ...(image?{image,recognize_controls:true,...(palette?{palette}:{})}:{})});
       remote=z.uuid().parse(created.id);c.remote=remote;this.assert(c,epoch);
       const deadline=Date.now()+240_000;
       while(Date.now()<deadline) {
@@ -227,6 +231,7 @@ export class WebBridge {
           account(assistProviderCalls(result));
           const fresh=await this.read(c,epoch,includeImage);
           if(fresh.fingerprint!==context.fingerprint || result.fingerprint!==context.fingerprint)throw Error('El ejercicio cambió; se descartó la propuesta.');
+          if(JSON.stringify(fresh.palette)!==JSON.stringify(palette))throw Error('La barra de herramientas cambió. Se descartó la propuesta.');
           if(result.proposal.status==='proposed' && result.proposal.answers.map(a=>a.field_key).sort().join(',')!==context.fields.map(f=>f.key).sort().join(','))throw Error('Los campos de la respuesta no corresponden al ejercicio.');
           if(includeImage!==Boolean(result.visual))throw Error('El servidor no confirmó el modo de lectura solicitado. Actualiza la web y la extensión.');
           const proposal={id:crypto.randomUUID(),context,result};
@@ -274,6 +279,30 @@ export class WebBridge {
       }
       throw error;
     }
+  }
+
+  private async applyTools(c:Connection,proposalId:string,epoch:number) {
+    const t=await this.bound(c,epoch);
+    if(c.driving || c.run?.view.active || this.deps.legacyBusy(t.id))throw Error('Ya hay una operación en la pestaña.');
+    const proposal=c.proposal,plan=applicablePalettePlan(proposal);
+    if(!proposal || proposal.id!==proposalId || !plan)throw Error('Lee de nuevo la actividad con la barra de herramientas visible.');
+    const current=()=>c.alive && c.epoch===epoch && this.tabs.get(t.id)===c;
+    c.proposal=undefined;
+    try {
+      await this.deps.focus(t.id);
+      await this.focused(c,t,epoch);
+      const context=await this.read(c,epoch,true);
+      if(context.fingerprint!==proposal.context.fingerprint ||
+        JSON.stringify(context.palette)!==JSON.stringify(proposal.context.palette)) {
+        throw Error('Cambió el ejercicio o la barra de herramientas. Vuelve a leer la actividad.');
+      }
+      const result=await this.deps.deliver(t.id,'applyToolPlan',{fingerprint:context.fingerprint,plan,palette:context.palette},current);
+      this.assert(c,epoch);
+      if(result?.written!==true)throw Error('ALEKS no confirmó la respuesta escrita. Revisa el recuadro.');
+    } finally {
+      if(current()) {c.context=undefined;this.progress(c);}
+    }
+    return this.view(c);
   }
 
   private async start(c:Connection,command:Extract<Command,{command:'start'}>,epoch:number) {
@@ -417,6 +446,7 @@ export class WebBridge {
       return {proposal:await this.solve(c,epoch,command.includeImage===true,c.context?.fingerprint,true)};
     }
     if(command.command==='draw')return this.draw(c,command.proposalId,epoch);
+    if(command.command==='applyTools')return this.applyTools(c,command.proposalId,epoch);
     if(command.command==='start')return this.start(c,command,epoch);
     if(command.command==='status')return this.view(c);
     throw Error('Comando no admitido.');
