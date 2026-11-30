@@ -23,7 +23,7 @@ Consulta la [guía de instalación paso a paso](docs/GUIA_DESDE_CERO.md) y la [g
 
 Detén el servidor anterior con **Ctrl+C**. Si usas Git, ejecuta `scripts\update-web.cmd` en la misma carpeta. Si usas ZIP, extrae la versión nueva en otra carpeta y ejecuta `scripts\start-web.cmd`. El iniciador reutiliza cuentas y configuración de `%LOCALAPPDATA%\ALEKS-Project`.
 
-Recarga la extensión desde la carpeta `dist` indicada por el iniciador. Si Chrome apunta al ZIP anterior, carga el `dist` nuevo. Recarga ALEKS y la web antes de vincular. La versión actual muestra **Web 0.6.6 · Extensión 0.6.6**.
+Recarga la extensión desde la carpeta `dist` indicada por el iniciador. Si Chrome apunta al ZIP anterior, carga el `dist` nuevo. Recarga ALEKS y la web antes de vincular. La versión actual muestra **Web 0.6.7 · Extensión 0.6.7**.
 
 Si necesitas migrar una cuenta anterior al perfil persistente o editar el modelo y la clave del servidor, sigue la [guía de actualización de Windows](docs/WEB.md#actualizar-la-instalacion-local-de-windows).
 

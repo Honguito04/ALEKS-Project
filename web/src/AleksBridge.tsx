@@ -353,7 +353,7 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
           ? <>Escribir <strong>{step.digits}</strong></>
           : <>Pulsar <strong>{proposal.context.palette?.find(button => button.key === step.tool)?.label}</strong> para introducir <strong>{step.insert}</strong></>}
         </li>)}</ol>
-        <p id="bridge-apply-help" className="field-help">Chrome activará la pestaña vinculada y comprobará lo escrito después de cada paso. Podrás revisar y entregar la respuesta en ALEKS.</p>
+        <p id="bridge-apply-help" className="field-help">Chrome activará la pestaña vinculada y usará el depurador para pulsar la barra de herramientas y escribir. Mantén ALEKS en primer plano mientras la extensión comprueba cada paso. Revisa y entrega la respuesta en ALEKS.</p>
         <button className="primary" disabled={Boolean(busy) || running || selected !== String(snapshot?.tab?.id)} aria-describedby="bridge-apply-help"
           onClick={() => void perform('applyTools', { proposalId: proposal.id })}>Aplicar pasos en ALEKS</button>
       </section>}

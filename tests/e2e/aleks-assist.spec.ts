@@ -1,6 +1,11 @@
 import { test,expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 import { build } from 'esbuild';
+declare global {
+  interface Window {
+    paletteMouse: (action: 'move' | 'down' | 'up', x: number, y: number) => Promise<void>;
+  }
+}
 let fixture:string,bundle:string;
 test.beforeAll(async()=>{
   fixture=await readFile('tests/fixtures/aleks-single-editor.html','utf8');
@@ -154,8 +159,13 @@ test('la captura ofrece vista previa sin el contenedor habitual si hay un ejerci
   expect(result.blocked).toBe(true);
 });
 
-for (const mode of ['expected', 'wrong-glyph', 'replaced-button'] as const) {
+for (const mode of ['expected', 'insert-on-press', 'wrong-glyph', 'replaced-button', 'focus-lost', 'covered-on-hover'] as const) {
   test(`comprueba el símbolo de una herramienta recién descubierta en ALEKS (${mode})`, async ({page}) => {
+    await page.exposeFunction('paletteMouse', async (action: 'move' | 'down' | 'up', x: number, y: number) => {
+      if (action === 'move') await page.mouse.move(x, y);
+      else if (action === 'down') await page.mouse.down();
+      else await page.mouse.up();
+    });
     const result = await page.evaluate(async mode => {
       const menu = document.querySelector('.aleks-editor-menu')!;
       const button = document.createElement('button');
@@ -173,7 +183,24 @@ for (const mode of ['expected', 'wrong-glyph', 'replaced-button'] as const) {
         glyph.textContent = text;
         tree.append(glyph);
       };
-      button.onclick = () => append(mode === 'wrong-glyph' ? 'π' : '∞', 2);
+      let trustedClicks = 0, focusedOnPress = false, restoredForDigits = false;
+      const input = document.querySelector<HTMLInputElement>('input.ansed_input')!;
+      const otherButton = menu.querySelector<HTMLButtonElement>('[aria-label="Undo"]')!;
+      button.addEventListener('pointerdown', event => {
+        if (event.isTrusted && mode === 'insert-on-press') append('∞', 2);
+      });
+      button.addEventListener('click', event => {
+        if (!event.isTrusted) return;
+        trustedClicks++;
+        if (mode !== 'insert-on-press') append(mode === 'wrong-glyph' ? 'π' : '∞', 2);
+        if (mode === 'focus-lost') otherButton.focus();
+      });
+      if (mode === 'covered-on-hover') button.onpointerenter = () => {
+        const cover = document.createElement('div');
+        const box = button.getBoundingClientRect();
+        Object.assign(cover.style, {position:'fixed',inset:`${box.top}px auto auto ${box.left}px`,width:`${box.width}px`,height:`${box.height}px`,zIndex:'100'});
+        document.body.append(cover);
+      };
       const context = await window.assistContext(document, true);
       let authorization = 0, typed = 0, error = '', display = '';
       try {
@@ -182,19 +209,41 @@ for (const mode of ['expected', 'wrong-glyph', 'replaced-button'] as const) {
             if (++authorization === 1 && mode === 'replaced-button') button.replaceWith(button.cloneNode(true));
           }, async (value, guard) => {
             await guard();
+            restoredForDigits = document.activeElement === input;
             typed++;
             append(value, 14);
-          }, context.palette!);
+          }, context.palette!, async locate => {
+            const pt = await locate(false);
+            if (!pt) throw Error('Falta el objetivo');
+            await window.paletteMouse('move', ...pt);
+            await locate(false);
+            await window.paletteMouse('down', ...pt);
+            try {
+              focusedOnPress = document.activeElement === button;
+              await locate(true);
+            } catch (error) {
+              await window.paletteMouse('move', 0, 0);
+              throw error;
+            } finally {
+              await window.paletteMouse('up', ...pt);
+            }
+          });
         display = result.display;
       } catch (reason) {
         error = String(reason);
       }
-      return {palette:context.palette, display, error, authorization, typed, submitted};
+      return {palette:context.palette, display, error, authorization, typed, submitted, trustedClicks,
+        focusedOnPress, restoredForDigits, otherFocused:document.activeElement === otherButton};
     }, mode);
     expect(result.palette).toEqual([{key:'tool_1',label:'Infinito'}]);
     expect(result.submitted).toBe(0);
-    if (mode === 'expected') expect(result).toMatchObject({display:'∞2',authorization:3,typed:1,error:''});
-    else expect(result).toMatchObject({display:'',typed:0,error:expect.stringMatching(/se detuvo|resultado esperado/iu)});
+    if (mode === 'expected' || mode === 'insert-on-press') {
+      expect(result).toMatchObject({display:'∞2',authorization:3,typed:1,error:'',trustedClicks:1,focusedOnPress:true,restoredForDigits:true});
+    } else {
+      expect(result).toMatchObject({display:'',authorization:1,typed:0,error:expect.stringMatching(/se detuvo|resultado esperado|cubierta/iu)});
+      expect(result.trustedClicks).toBe(mode === 'wrong-glyph' || mode === 'focus-lost' ? 1 : 0);
+      if (mode === 'focus-lost') expect(result.otherFocused).toBe(true);
+    }
   });
 }
 for(const state of ['changed-prompt','occupied','disabled','aborted','aborted-on-beforeinput','javascript','changed-on-focus'] as const) {

@@ -1,6 +1,6 @@
 import { WRITER_VERSION } from './writer-version';
 import { BACKEND, ALEKS_ORIGINS, MAX_ASSIST_FIELDS, allowedTab, simulatorURL, exerciseSchema, limitsSchema, runSchema, solutionSchema, assistContextSchema,assistResultSchema,assistChoiceKeysSchema,type AssistView,type Run } from './shared';
-import { typeNativeAnswer,withNativePlot,type NativePlotClick } from './native-keyboard';
+import { clickNativePalette,typeNativeAnswer,withNativePlot,type NativePlotClick } from './native-keyboard';
 import { parabolaPointsSchema } from './parabola-answer';
 import { parseSupportedAnswer } from './answer-format';
 import { parseQuadraticAnswer } from './quadratic-answer';
@@ -31,9 +31,10 @@ function cancelNative(id:number) {
   nativePlots.get(id)?.abort.abort();
   choiceWrites.delete(id);
 }
+type PaletteProgress={steps:PaletteStep[];checks:number;pending?:'digits'|'click'};
 type NativeWrite={id:string;url:string;values:string[];index:number;used:boolean;abort:AbortController;current:()=>boolean;
   documentId?:string;format?:'quadratic';checkedForSubmit?:boolean;
-  palette?:{steps:PaletteStep[];checks:number;pendingDigits:boolean}};
+  palette?:PaletteProgress};
 const nativeWrites=new Map<number,NativeWrite>();
 type NativePlot={id:string;url:string;documentId:string;next:number;busy:boolean;abort:AbortController;
   click?:NativePlotClick;checkBeforeSubmit?:()=>Promise<void>;checkedForSubmit?:boolean;current:()=>boolean};
@@ -115,16 +116,16 @@ async function deliverToolPlan(id:number,data:Record<string,unknown>,current:()=
   if(!documentId || !webBridge?.ownsTab(id) || !ALEKS_ORIGINS.includes(new URL(t.url).origin) ||
     typeof data.fingerprint!=='string' || !/^[a-f0-9]{64}$/u.test(data.fingerprint))throw Error('Plan sin actividad vinculada.');
   if(nativeWrites.has(id) || nativePlots.has(id) || choiceWrites.has(id) || !current())throw Error('Hay otra operación de entrada o el plan se detuvo.');
-  const palette={steps:plan,checks:0,pendingDigits:false};
+  const palette:PaletteProgress={steps:plan,checks:0};
   const write:NativeWrite={id:crypto.randomUUID(),url:t.url,documentId,values:plan.flatMap(step=>'digits' in step?[step.digits]:[]),
     index:0,used:false,abort:new AbortController(),palette,
     current:()=>current() && !write.abort.signal.aborted && nativeWrites.get(id)===write && aleksDocuments.get(id)===documentId};
   nativeWrites.set(id,write);
   try {
-    await checkNativeTab(id,t.url,write.current,write.values.length>0);
+    await checkNativeTab(id,t.url,write.current);
     const result=await send(id,'applyToolPlan',{fingerprint:data.fingerprint,plan,palette:inventory,nativeWriteId:write.id},write.current,documentId);
     const expected=plan.map(step=>'digits' in step?step.digits:step.insert).join('');
-    if(!write.current() || palette.pendingDigits || palette.checks!==plan.length+1 || write.index!==write.values.length ||
+    if(!write.current() || palette.pending || palette.checks!==plan.length+1 || write.index!==write.values.length ||
       result?.written!==true || result.display!==expected)throw Error('El plan no confirmó todos sus pasos y la respuesta visible.');
     return {written:true,display:expected};
   } finally {
@@ -556,7 +557,7 @@ async function handleContent(m:Record<string,unknown>,sender:chrome.runtime.Mess
     plot.busy=false;
     return true;
   }
-  if(m.type==='nativeType' || m.type==='nativeQuadraticCheck' || m.type==='paletteCheck') {
+  if(m.type==='nativeType' || m.type==='nativeQuadraticCheck' || m.type==='paletteCheck' || m.type==='paletteClick') {
     const write=nativeWrites.get(t.id);
     const origin=new URL(t.url).origin;
     if(!write || write.used || m.writeId!==write.id || (!write.palette && !nativeTabs.has(t.id)) || t.url!==write.url ||
@@ -564,23 +565,40 @@ async function handleContent(m:Record<string,unknown>,sender:chrome.runtime.Mess
         ? sender.documentId!==write.documentId || !sender.url || new URL(sender.url).origin!==origin ||
           (sender.origin!==undefined && sender.origin!==origin) || (sender.documentLifecycle && sender.documentLifecycle!=='active')
         : sender.url!==write.url))throw Error('No hay una escritura de teclado autorizada para esta pestaña.');
-    const check=async(requiresDebugger=true)=>{
+    const check=async()=>{
       write.abort.signal.throwIfAborted();
       await checkNativeTab(t.id,write.url,()=>!write.abort.signal.aborted && nativeWrites.get(t.id)===write && write.current() &&
-        (Boolean(write.palette) || nativeTabs.has(t.id)),requiresDebugger);
+        (Boolean(write.palette) || nativeTabs.has(t.id)));
       write.abort.signal.throwIfAborted();
     };
     if(m.type==='paletteCheck') {
       const palette=write.palette;
-      if(!palette || m.step!==palette.checks || palette.checks>palette.steps.length || palette.pendingDigits) {
+      if(!palette || m.step!==palette.checks || palette.checks>palette.steps.length || palette.pending) {
         throw Error('El paso solicitado no corresponde a la secuencia autorizada.');
       }
       write.used=true;
       try {
-        await check(false);
+        await check();
         const step=palette.steps[palette.checks++];
-        palette.pendingDigits=Boolean(step && 'digits' in step);
+        if(step)palette.pending='digits' in step?'digits':'click';
         return true;
+      } finally {write.used=false;}
+    }
+    if(m.type==='paletteClick') {
+      const palette=write.palette;
+      if(!palette || palette.pending!=='click' || m.step!==palette.checks-1 || !write.documentId) {
+        throw Error('El clic no corresponde a la herramienta autorizada.');
+      }
+      write.used=true;
+      try {
+        await clickNativePalette(t.id,afterPress=>send(t.id,'paletteTarget',{writeId:write.id,step:m.step,afterPress},
+          write.current,write.documentId),{signal:write.abort.signal,check,isCurrent:write.current});
+        await check();
+        delete palette.pending;
+        return true;
+      } catch(error) {
+        write.abort.abort();
+        throw error;
       } finally {write.used=false;}
     }
     if(m.type==='nativeQuadraticCheck') {
@@ -592,11 +610,11 @@ async function handleContent(m:Record<string,unknown>,sender:chrome.runtime.Mess
         return true;
       } finally {write.used=false;}
     }
-    if(write.index>=write.values.length || (m.fieldIndex??0)!==write.index || (write.palette && !write.palette.pendingDigits))throw Error('No hay un recuadro autorizado para esta tecla.');
+    if(write.index>=write.values.length || (m.fieldIndex??0)!==write.index || (write.palette && write.palette.pending!=='digits'))throw Error('No hay un recuadro autorizado para esta tecla.');
     write.used=true;
     await typeNativeAnswer(t.id,write.values[write.index++],{signal:write.abort.signal,check,
       guard:async()=>{await send(t.id,'nativeGuard',{writeId:write.id},()=>!write.abort.signal.aborted && write.current(),write.documentId);}},write.format);
-    if(write.palette)write.palette.pendingDigits=false;
+    if(write.palette)delete write.palette.pending;
     write.used=false;
     return true;
   }

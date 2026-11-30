@@ -9,6 +9,7 @@ import { drawAleksParabola,type GraphClick } from './aleks-graph';
 import { emptyParabolaContext,parabolaPointsSchema,type PlotPoint } from './parabola-answer';
 import { readAleksPrompt } from './aleks-prompt';
 import { applyPalettePlan } from './aleks-palette';
+import type { PaletteTarget } from './native-keyboard';
 import { palettePlanSchema, paletteSchema } from './palette-plan';
 
 declare global { interface Window { __mathAssistantLoaded?:boolean } }
@@ -33,6 +34,7 @@ if(!window.__mathAssistantLoaded) {
   let automationId:string|undefined;
   let nativeGuard:{id:string;check:()=>Promise<void>}|undefined;
   let graphTarget:{id:string;step:number;read:()=>Promise<PlotPoint|null>}|undefined;
+  let paletteTarget:{id:string;step:number;locate:PaletteTarget}|undefined;
   function nativeWriter(id:unknown):NativeInput|undefined {
     if(id===undefined)return;
     if(typeof id!=='string')throw Error('Escritura de teclado inválida');
@@ -68,11 +70,17 @@ if(!window.__mathAssistantLoaded) {
         if(!graphTarget || graphTarget.id!==message.writeId || graphTarget.step!==message.step)throw Error('No hay un clic de dibujo vigente.');
         return graphTarget.read();
       }
+      if(message.type==='paletteTarget') {
+        if(!paletteTarget || paletteTarget.id!==message.writeId || paletteTarget.step!==message.step || typeof message.afterPress!=='boolean') {
+          throw Error('No hay un clic de herramienta vigente.');
+        }
+        return paletteTarget.locate(message.afterPress);
+      }
       if(message.type==='status') return {detection:await adapter.detect(),run:controller.run,exercise:controller.exercise,solution:controller.solution};
       if(message.type==='editorDiagnostics' && !simulatorURL(location.href))return editorDiagnostics(document);
       if(message.type==='assistContext' && !simulatorURL(location.href))return assistContext(document,message.allowImage===true);
-      if(message.type==='pause') {automationId=undefined;nativeGuard=undefined;graphTarget=undefined;assistAbort?.abort();submission.reset();await controller.pause();return true;}
-      if(message.type==='stop') {automationId=undefined;nativeGuard=undefined;graphTarget=undefined;assistAbort?.abort();submission.reset();await controller.stop();return true;}
+      if(message.type==='pause') {automationId=undefined;nativeGuard=undefined;graphTarget=undefined;paletteTarget=undefined;assistAbort?.abort();submission.reset();await controller.pause();return true;}
+      if(message.type==='stop') {automationId=undefined;nativeGuard=undefined;graphTarget=undefined;paletteTarget=undefined;assistAbort?.abort();submission.reset();await controller.stop();return true;}
       if(busy) throw Error('Ya hay una operación en curso');
       busy=true;
       try {
@@ -88,7 +96,13 @@ if(!window.__mathAssistantLoaded) {
               const action=plan[step-1];
               if(!action || !('digits' in action) || value!==action.digits)throw Error('Los dígitos cambiaron durante la ejecución del plan.');
               await typeDigits(guard);
-            },paletteSchema.parse(message.palette));
+            },paletteSchema.parse(message.palette),async locate=>{
+              const stepIndex=step-1,action=plan[stepIndex];
+              if(!action || !('tool' in action))throw Error('No se autorizó un clic de herramienta en este paso.');
+              paletteTarget={id:writeId,step:stepIndex,locate};
+              try {await rpc('paletteClick',{writeId,step:stepIndex});}
+              finally {paletteTarget=undefined;}
+            });
         }
         if((message.type==='drawParabola' || message.type==='automationSubmitParabola') && !simulatorURL(location.href)) {
           if(message.type==='automationSubmitParabola' && (!automationId || message.runId!==automationId)) {

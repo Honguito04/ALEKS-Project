@@ -81,37 +81,52 @@ export async function typeNativeAnswer(tabId:number,value:string,deps:NativeKeyb
 }
 
 export type NativePlotClick = (locate:()=>Promise<PlotPoint|null>)=>Promise<void>;
+export type PaletteTarget = (afterPress:boolean)=>Promise<PlotPoint|null>;
+
+async function dispatchNativeClick({target,current,checked}:InputSession,locate:PaletteTarget,
+  kind:'plot'|'palette',skipSelectedPencil=false) {
+  const surface=kind==='palette'?'la barra de herramientas':'la cuadrícula';
+  await checked();
+  const point=await locate(false);
+  current();
+  if(point===null && skipSelectedPencil)return;
+  if(!Array.isArray(point) || point.length!==2 || !point.every(value=>Number.isFinite(value) && value>=0 && value<=32_768)) {
+    throw Error(`La posición del clic en ${surface} está fuera de la vista.`);
+  }
+  const [x,y]=point;
+  const mouse={x,y,button:'left',clickCount:1};
+  async function confirmPosition(afterPress:boolean) {
+    current();
+    const latest=await locate(afterPress);
+    current();
+    if(!latest || latest[0]!==x || latest[1]!==y)throw Error(`Cambió la posición del clic. Revisa ${surface}.`);
+  }
+  try {await chrome.debugger.sendCommand(target,'Input.dispatchMouseEvent',{x,y,type:'mouseMoved',buttons:0});}
+  catch {throw Error(`Chrome no pudo ubicar el puntero sobre ${surface}.`);}
+  // El puntero puede activar otra capa antes de pulsar.
+  await confirmPosition(false);
+  try {await chrome.debugger.sendCommand(target,'Input.dispatchMouseEvent',{...mouse,type:'mousePressed',buttons:1});}
+  catch {throw Error(`Chrome no pudo pulsar en ${surface}. Revisa ALEKS antes de continuar.`);}
+  await checked();
+  if(kind==='palette')await confirmPosition(true);
+  try {await chrome.debugger.sendCommand(target,'Input.dispatchMouseEvent',{...mouse,type:'mouseReleased',buttons:0});}
+  catch {throw Error('Chrome interrumpió el clic. Revisa ALEKS antes de continuar.');}
+  current();
+}
+
+/** La posición se obtiene del documento ALEKS autorizado en cada fase. */
+export function clickNativePalette(tabId:number,locate:PaletteTarget,deps:NativeSessionDependencies) {
+  return withNativeInput(tabId,deps,'ratón',session=>dispatchNativeClick(session,locate,'palette'));
+}
 
 /** Mantiene una sola sesión para el lápiz, los cinco puntos y la curva. */
 export function withNativePlot<T>(tabId:number,deps:NativeSessionDependencies,
   draw:(click:NativePlotClick,check:()=>Promise<void>)=>Promise<T>) {
-  return withNativeInput(tabId,deps,'ratón',async({target,current,checked})=>{
+  return withNativeInput(tabId,deps,'ratón',session=>{
     let count=0;
-    return draw(async locate=>{
+    return draw(locate=>{
       if(++count>7)throw Error('Se alcanzó el límite de clics del dibujo.');
-      await checked();
-      const point=await locate();
-      current();
-      if(point===null && count===1)return; // El lápiz ya estaba seleccionado.
-      if(!Array.isArray(point) || point.length!==2 || !point.every(value=>Number.isFinite(value) && value>=0 && value<=32_768)) {
-        throw Error('La posición para dibujar está fuera de la vista.');
-      }
-      const [x,y]=point;
-      const mouse={x,y,button:'left',clickCount:1};
-      try {await chrome.debugger.sendCommand(target,'Input.dispatchMouseEvent',{x,y,type:'mouseMoved',buttons:0});}
-      catch {throw Error('Chrome no pudo ubicar el puntero sobre la cuadrícula.');}
-      // El movimiento puede actualizar la herramienta o mostrar una capa.
-      // Revalida el destino justo antes de pulsar.
-      current();
-      const latest=await locate();
-      current();
-      if(!latest || latest[0]!==x || latest[1]!==y)throw Error('Cambió la posición del clic. Revisa la cuadrícula.');
-      try {await chrome.debugger.sendCommand(target,'Input.dispatchMouseEvent',{...mouse,type:'mousePressed',buttons:1});}
-      catch {throw Error('Chrome no pudo marcar una posición en la cuadrícula. Revisa ALEKS antes de continuar.');}
-      await checked();
-      try {await chrome.debugger.sendCommand(target,'Input.dispatchMouseEvent',{...mouse,type:'mouseReleased',buttons:0});}
-      catch {throw Error('Chrome interrumpió el clic. Revisa ALEKS antes de continuar.');}
-      current();
-    },checked);
+      return dispatchNativeClick(session,locate,'plot',count===1);
+    },session.checked);
   });
 }

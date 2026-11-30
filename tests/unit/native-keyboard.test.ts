@@ -1,5 +1,5 @@
 import { beforeEach,expect,it,vi } from 'vitest';
-import { typeNativeAnswer,type NativeKeyboardDependencies } from '../../extension/src/native-keyboard';
+import { clickNativePalette,typeNativeAnswer,type NativeKeyboardDependencies } from '../../extension/src/native-keyboard';
 
 let attach:ReturnType<typeof vi.fn>,detach:ReturnType<typeof vi.fn>,command:ReturnType<typeof vi.fn>;
 let onDetach:((source:chrome.debugger.Debuggee)=>void)|undefined;
@@ -9,6 +9,21 @@ beforeEach(()=>{
   attach=vi.fn(async()=>{});detach=vi.fn(async()=>{});command=vi.fn(async()=>{});onDetach=undefined;
   vi.stubGlobal('chrome',{debugger:{attach,detach,sendCommand:command,onDetach:{
     addListener:vi.fn(fn=>{onDetach=fn;}),removeListener:vi.fn(fn=>{if(onDetach===fn)onDetach=undefined;})}}});
+});
+it('pulsa un botón de la barra con eventos nativos y comprueba su posición en cada fase',async()=>{
+  const locate=vi.fn(async(_afterPress:boolean):Promise<[number,number]>=>[20,30]);
+  await clickNativePalette(7,locate,deps);
+  expect(locate.mock.calls).toEqual([[false],[false],[true]]);
+  expect(command.mock.calls.map(([target,method,params])=>[target,method,params.type,params.x,params.y])).toEqual(
+    ['mouseMoved','mousePressed','mouseReleased'].map(type=>[{tabId:7},'Input.dispatchMouseEvent',type,20,30])
+  );
+  expect(detach).toHaveBeenCalledExactlyOnceWith({tabId:7});
+});
+it('interrumpe un clic si el botón cambia de posición tras la pulsación',async()=>{
+  const locate=async(afterPress:boolean):Promise<[number,number]>=>afterPress?[21,30]:[20,30];
+  await expect(clickNativePalette(7,locate,deps)).rejects.toThrow('Cambió la posición');
+  expect(command.mock.calls.map(([, ,params])=>params.type)).toEqual(['mouseMoved','mousePressed']);
+  expect(detach).toHaveBeenCalledExactlyOnceWith({tabId:7});
 });
 it.each(['12','1/5','0/1','999999999999/2','169,56','169.56','-1','-169,56','−1/5','-999999999999/999999999998'])('teclea %s como entrada numérica y suelta cada tecla',async value=>{
   await typeNativeAnswer(7,value,deps);

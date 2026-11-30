@@ -6,7 +6,7 @@ La automatización requiere **Chrome de escritorio 116 o posterior**, la extensi
 
 ## Actualización de versiones
 
-La conexión muestra **Web 0.6.6 · Extensión 0.6.6** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
+La conexión muestra **Web 0.6.7 · Extensión 0.6.7** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
 
 ## Primera prueba en Windows
 
@@ -49,7 +49,7 @@ Vincula la pestaña ALEKS y activa **Usar capturas automáticas de ALEKS**. Puls
 
 La escritura y la selección se autorizan aparte. La extensión compara los controles de la imagen con el editor de la pestaña vinculada y comprueba la respuesta escrita o marcada antes de verificar. Al avanzar durante un recorrido, vuelve a capturar el nuevo ejercicio si ALEKS sigue en primer plano. Si falta un editor compatible, la vista previa y el diagnóstico siguen disponibles para revisión manual.
 
-La vista previa también puede mostrar **Pasos sugeridos por Gemini** para herramientas que reconoce en la captura. Cuando la barra matemática ofrece un botón visible y la respuesta cabe en una sola línea de un recuadro compatible, **Aplicar pasos en ALEKS** permite introducir los símbolos y dígitos de la propuesta. La extensión comprueba el resultado de cada acción y se detiene si cambia el editor o aparece un símbolo distinto. Revisa la respuesta y entrégala en ALEKS. Los pasos que requieren plantillas, arrastre u otros controles pueden aparecer como indicaciones para seguir manualmente.
+La vista previa también puede mostrar **Pasos sugeridos por Gemini** para herramientas que reconoce en la captura. Cuando la barra matemática ofrece un botón visible y la respuesta cabe en una sola línea de un recuadro compatible, **Aplicar pasos en ALEKS** usa el depurador de Chrome para pulsar la barra e introducir los dígitos de la propuesta. Mantén ALEKS en primer plano con DevTools cerrado. La extensión valida el botón antes de completar el clic, comprueba lo que quedó escrito y se detiene si cambia el editor o aparece un símbolo distinto. Revisa la respuesta y entrégala en ALEKS. Los pasos que requieren plantillas, arrastre u otros controles pueden aparecer como indicaciones para seguir manualmente.
 
 Desde 0.5.5, la plantilla de dos lanzamientos de un dado se calcula sin consultar la IA cuando el texto y los dos sucesos se reconocen. El cálculo enumera los 36 pares de lanzamientos y cuenta una sola vez cada par que satisface un suceso. Por ejemplo, «divisible entre 2 o 6 (o ambos)» da 18 de 36, o 1/2.
 

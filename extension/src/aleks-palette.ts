@@ -4,7 +4,9 @@ import { disabled, painted, visible } from './aleks-dom';
 import { inspectAleksEditor } from './aleks-editor';
 import { currentAleksPromptGuard } from './aleks-prompt';
 import { inspectEditorRoot } from './aleks-single-editor';
+import type { PaletteTarget } from './native-keyboard';
 import { hasPaletteEditor, mathGlyph, paletteLabelSchema, palettePlanSchema, paletteSchema, type Palette, type PaletteStep } from './palette-plan';
+import type { PlotPoint } from './parabola-answer';
 
 function collectPalette(document: Document) {
   const menus = [...document.querySelectorAll<HTMLElement>('.aleks-editor-menu')]
@@ -60,7 +62,8 @@ function readFlatAnswer(root: HTMLElement) {
 
 export async function applyPalettePlan(document: Document, fingerprint: string, rawPlan: PaletteStep[],
   signal: AbortSignal, authorize: () => Promise<void>,
-  digits: (value: string, guard: () => Promise<void>) => Promise<void>, expectedPalette: Palette) {
+  digits: (value: string, guard: () => Promise<void>) => Promise<void>, expectedPalette: Palette,
+  click: (locate: PaletteTarget) => Promise<void>) {
   signal.throwIfAborted();
   const plan = palettePlanSchema.parse(rawPlan);
   const initial = collectPalette(document);
@@ -73,12 +76,13 @@ export async function applyPalettePlan(document: Document, fingerprint: string, 
   if (!root || !input || inspectEditorRoot(root).readback.status !== 'empty' || readFlatAnswer(root) !== '') {
     throw Error('Hace falta un recuadro vacío con una respuesta comprobable.');
   }
-  function check() {
+  function check(pressedButton?: HTMLButtonElement) {
     signal.throwIfAborted();
     const palette = collectPalette(document);
     const editor = inspectAleksEditor(document);
     const roots = answerRoots(document);
-    if (!document.hasFocus() || document.activeElement !== input || !root?.isConnected || roots.length !== 1 || roots[0] !== root ||
+    const focusMatches = document.activeElement === input || (pressedButton && document.activeElement === pressedButton);
+    if (!document.hasFocus() || !focusMatches || !root?.isConnected || roots.length !== 1 || roots[0] !== root ||
       root.querySelector(TEXT_EDITOR_INPUT) !== input || !input || input.readOnly || disabled(input) ||
       !samePrompt() || editor.resultMarker.status !== 'missing' || editor.nextControl.count || editor.nextTopicControl.count ||
       !palette || JSON.stringify(palette.inventory) !== JSON.stringify(expectedPalette) ||
@@ -95,13 +99,27 @@ export async function applyPalettePlan(document: Document, fingerprint: string, 
     await authorize();
     check();
     if (readFlatAnswer(root) !== expected) throw Error(`Cambió el contenido del recuadro antes del paso ${index + 1}.`);
+    let pressedButton: HTMLButtonElement | undefined;
     if ('tool' in step) {
       const button = targets.get(step.tool);
       if (!button) throw Error('La herramienta propuesta no está disponible.');
-      const box = button.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
-      if (!hit || !button.contains(hit)) throw Error('La herramienta está fuera de la vista o cubierta.');
-      button.click();
+      const next = expected + step.insert;
+      await click(async afterPress => {
+        check(afterPress ? button : undefined);
+        const current = readFlatAnswer(root);
+        if (current !== expected && !(afterPress && current === next)) {
+          throw Error(`Cambió el contenido del recuadro durante el paso ${index + 1}.`);
+        }
+        const box = button.getBoundingClientRect();
+        const point: PlotPoint = [box.left + box.width / 2, box.top + box.height / 2];
+        const hit = document.elementFromPoint(...point);
+        if (!hit || !button.contains(hit) ||
+          hit.closest('button,a[href],input,select,textarea,[role="button"],[role="link"],[contenteditable="true"]') !== button) {
+          throw Error('La herramienta está fuera de la vista o cubierta.');
+        }
+        return point;
+      });
+      pressedButton = button;
       expected += step.insert;
     } else {
       await digits(step.digits, async () => check());
@@ -109,10 +127,17 @@ export async function applyPalettePlan(document: Document, fingerprint: string, 
     }
     const deadline = Date.now() + 1000;
     while (true) {
-      check();
+      check(pressedButton);
       if (readFlatAnswer(root) === expected) break;
       if (Date.now() >= deadline) throw Error(`El paso ${index + 1} no dejó el resultado esperado. Revisa el recuadro en ALEKS.`);
       await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    // El clic nativo puede trasladar el foco al botón. Solo se devuelve al
+    // mismo recuadro tras leer el resultado exacto de esta pulsación.
+    if (pressedButton && document.activeElement === pressedButton) {
+      input.focus({preventScroll:true});
+      check();
+      if (readFlatAnswer(root) !== expected) throw Error('La respuesta cambió al devolver el foco al recuadro.');
     }
   }
   await authorize();
