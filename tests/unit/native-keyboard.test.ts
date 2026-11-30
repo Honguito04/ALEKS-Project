@@ -25,6 +25,43 @@ it.each(['12','1/5','0/1','999999999999/2','169,56','169.56','-1','-169,56','−
 it.each(['','alert(1)','1\n2','--1','1-2','1/-2','-2/4','1/0','2/4','1.5.0','9999999999999','1/9999999999999'])('rechaza texto no admitido: %s',async value=>{
   await expect(typeNativeAnswer(7,value,deps)).rejects.toThrow('no admitida');expect(attach).not.toHaveBeenCalled();
 });
+it('escribe el exponente y vuelve a la base antes de los términos restantes',async()=>{
+  await typeNativeAnswer(7,'x^2+7x+10',deps,'quadratic');
+  const keys=[
+    {key:'x',code:'KeyX',windowsVirtualKeyCode:88},
+    {key:'^',code:'Digit6',windowsVirtualKeyCode:54,modifiers:8},
+    {key:'2',code:'Digit2',windowsVirtualKeyCode:50},
+    {key:'ArrowRight',code:'ArrowRight',windowsVirtualKeyCode:39},
+    {key:'+',code:'Equal',windowsVirtualKeyCode:187,modifiers:8},
+    {key:'7',code:'Digit7',windowsVirtualKeyCode:55},
+    {key:'x',code:'KeyX',windowsVirtualKeyCode:88},
+    {key:'+',code:'Equal',windowsVirtualKeyCode:187,modifiers:8},
+    {key:'1',code:'Digit1',windowsVirtualKeyCode:49},
+    {key:'0',code:'Digit0',windowsVirtualKeyCode:48},
+  ];
+  expect(command.mock.calls.map(([,method,params])=>[method,params])).toEqual(keys.flatMap(key=>[
+    ['Input.dispatchKeyEvent',{type:'keyDown',...key,...(key.key==='ArrowRight'?{}:{text:key.key,unmodifiedText:key.key})}],
+    ['Input.dispatchKeyEvent',{type:'keyUp',...key}]
+  ]));
+  expect(deps.guard).toHaveBeenCalledTimes(keys.length);
+  expect(detach).toHaveBeenCalledExactlyOnceWith({tabId:7});
+});
+it('desvincula el teclado si se cancela dentro del exponente',async()=>{
+  command.mockImplementation(async(_target,_method,params)=>{
+    if(params.type==='keyUp' && params.key==='2')controller.abort();
+  });
+  await expect(typeNativeAnswer(7,'x^2+7x+10',deps,'quadratic')).rejects.toThrow('cancelada');
+  expect(command.mock.calls.filter(([, ,params])=>params.type==='keyDown').map(([, ,params])=>params.key)).toEqual(['x','^','2']);
+  expect(detach).toHaveBeenCalledExactlyOnceWith({tabId:7});
+});
+it('exige autorización para el formato cuadrático',async()=>{
+  await expect(typeNativeAnswer(7,'x^2+7x+10',deps)).rejects.toThrow('no admitida');
+  expect(attach).not.toHaveBeenCalled();
+});
+it.each(['12','x^3+7x+10','x^2\n+7x+10','2x^2','x^2/2','x^2;alert(1)'])('rechaza una cuadrática fuera del formato admitido: %s',async value=>{
+  await expect(typeNativeAnswer(7,value,deps,'quadratic')).rejects.toThrow('no admitida');
+  expect(attach).not.toHaveBeenCalled();
+});
 it.each([-1,1.5,NaN])('rechaza una pestaña inválida %s',async tabId=>{
   await expect(typeNativeAnswer(tabId,'12',deps)).rejects.toThrow('no admitida');expect(attach).not.toHaveBeenCalled();
 });

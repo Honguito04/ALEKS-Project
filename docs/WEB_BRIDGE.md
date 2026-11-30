@@ -6,7 +6,7 @@ La automatización requiere **Chrome de escritorio 116 o posterior**, la extensi
 
 ## Actualización de versiones
 
-La conexión muestra **Web 0.6.3 · Extensión 0.6.3** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
+La conexión muestra **Web 0.6.4 · Extensión 0.6.4** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
 
 ## Primera prueba en Windows
 
@@ -40,6 +40,8 @@ La escritura automática admite enteros, decimales y fracciones reducidas, inclu
 La versión 0.5.3 reconoce la tabla aportada de dos filas con `P(A) =` y `P(B) =`: contrasta la etiqueta de cada input con el MathML de su fila, sin depender de los IDs dinámicos. La vista previa muestra cada resultado junto al suceso correspondiente. Si el enunciado pide explícitamente la probabilidad de cada suceso y faltan sus recuadros, la consulta conserva los resultados separados, pero la autorización indica el motivo del bloqueo. Las etiquetas incompatibles o un cambio de identidad durante la escritura impiden entregar. Otros diseños de tabla necesitan su propio HTML para adaptar y probar el reconocimiento.
 
 La vista previa identifica los valores con etiquetas breves, como `P(A): 13/18` y `P(B): 1/2`. Los dos recuadros de una actividad cuentan como un ejercicio completo.
+
+Para el enunciado «Escribir una función cuadrática f cuyos ceros sean …», la vista previa calcula la función mónica a partir de los dos ceros enteros. El recorrido requiere un recuadro vacío, el botón de exponente visible y habilitado, la vista previa comprobada y el permiso **Usar teclado de Chrome**. La extensión usa la tecla `^` y comprueba la posición elevada del 2 y todos los términos antes de verificar. Si el botón no se detecta, el diagnóstico de controles incluye sus conteos. [Manual de ALEKS, § 4.5](https://www.aleks.com/manual/pdf/educators.pdf)
 
 Desde 0.5.5, la plantilla de dos lanzamientos de un dado se calcula sin consultar la IA cuando el texto y los dos sucesos se reconocen. El cálculo enumera los 36 pares de lanzamientos y cuenta una sola vez cada par que satisface un suceso. Por ejemplo, «divisible entre 2 o 6 (o ambos)» da 18 de 36, o 1/2.
 

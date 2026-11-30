@@ -3,6 +3,7 @@ import { answerUnit } from './answer-units';
 import { drawableParabola } from './parabola-answer';
 import { proposedChoiceKeys, selectedChoiceKeys } from './choice-answer';
 import { MAX_ASSIST_FIELDS } from './shared';
+import { provedQuadratic } from './quadratic-answer';
 import type { AssistContext,AssistResult,AssistView,FillBlocker } from './shared';
 
 export const fillBlockerMessages:Record<FillBlocker,string>={
@@ -25,24 +26,33 @@ export const fillBlockerMessages:Record<FillBlocker,string>={
   choice_disabled:'Alguna opción está deshabilitada. Lee un ejercicio con opciones disponibles.',
   choice_answer:'La vista previa no devolvió una selección válida para las opciones leídas.',
   mixed_response_controls:'El ejercicio combina recuadros y opciones de selección. El recorrido no puede comprobar todos sus controles de respuesta.',
+  power_control:'No se detectó un botón de exponente único, visible y habilitado. Muéstralo en ALEKS, vuelve a leer la actividad y copia el diagnóstico si persiste.',
+  quadratic_answer:'La vista previa debe confirmar la función cuadrática a partir de los dos ceros del enunciado.',
   no_answer:'No hay una respuesta estructurada disponible para introducir.',
   unknown:'Esta consulta no confirmó que pueda escribir. Vuelve a leer la actividad y consultar.'
 };
 
 export function requireAssistImage(context:AssistContext,required:boolean):AssistContext {
   if(!required || context.diagram_required)return context;
-  return {...context,diagram_required:true,can_fill_integer:false,can_fill_fraction:false,fill_blockers:[...new Set([...context.fill_blockers,'diagram_required' as const])]};
+  return {...context,diagram_required:true,can_fill_integer:false,can_fill_fraction:false,
+    ...(context.can_fill_quadratic?{can_fill_quadratic:false}:{}),fill_blockers:[...new Set([...context.fill_blockers,'diagram_required' as const])]};
 }
 
 export function captureFillPolicy(context:AssistContext,result:AssistResult,includeImage:boolean):AssistContext {
-  const textVerified=result.verified && result.provider==='deterministic' && ['ordered_prizes','independent_boxes','independent_spins','two_dice_events','parabola_points'].includes(result.verification) && !context.diagram_required && !context.choice;
+  const textVerified=result.verified && result.provider==='deterministic' && ['ordered_prizes','independent_boxes','independent_spins','two_dice_events','parabola_points','quadratic_zeros'].includes(result.verification) && !context.diagram_required && !context.choice;
   if(!includeImage || textVerified)return context;
-  return {...context,can_fill_integer:false,can_fill_fraction:false,fill_blockers:[...new Set([...context.fill_blockers,'image_based_proposal' as const])]};
+  return {...context,can_fill_integer:false,can_fill_fraction:false,
+    ...(context.can_fill_quadratic?{can_fill_quadratic:false}:{}),fill_blockers:[...new Set([...context.fill_blockers,'image_based_proposal' as const])]};
 }
 
 /** Un mismo contrato de elegibilidad para el botón del panel y el worker. */
 export function proposalFillBlockers(view:AssistView):FillBlocker[] {
   const blockers=[...view.context.fill_blockers];
+  if(view.context.power_control) {
+    if(!provedQuadratic(view))blockers.push('quadratic_answer');
+    if(!view.context.can_fill_quadratic && !blockers.length)blockers.push('power_control');
+    return blockers;
+  }
   if(view.context.choice) {
     if(!proposedChoiceKeys(view))blockers.push('choice_answer');
     if(!blockers.length && !view.context.can_select_options)blockers.push('choice_unrecognized');

@@ -4,12 +4,14 @@ import { inspectAleksEditor } from './aleks-editor';
 import { visible,disabled } from './aleks-dom';
 import { answerRoots,fillEditorAnswers } from './aleks-two-editors';
 import { inspectEditorRoot } from './aleks-single-editor';
-import { probabilityRowOrder } from './aleks-answer-roots';
+import { probabilityRowOrder,quadraticRoots,TEXT_EDITOR_INPUT } from './aleks-answer-roots';
 import { parseSupportedAnswer,sameAnswer } from './answer-format';
 import { inspectParabolaGrid,isEmptyParabolaGrid } from './aleks-graph';
 import { aleksChoiceDiagnostics, inspectAleksChoice } from './aleks-choice';
 import { numericAnswerTable } from './aleks-numeric-table';
 import { inspectResponseControls } from './response-controls';
+import { inspectPowerControl,readQuadraticEditor } from './aleks-power-editor';
+import { quadraticForZeros } from './quadratic-answer';
 
 // Una definición de A y B también puede preceder a una sola pregunta sobre
 // A ∩ B. Solo la petición explícita de probabilidades separadas crea campos.
@@ -40,17 +42,20 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   if(!readable && (!allowImage || prompts.length!==1)) {
     throw Error(`No hay un enunciado legible. ${prompt.reason} Si el ejercicio está visible, incluye su captura para consultar a la IA.`);
   }
-  const editor=inspectAleksEditor(document),single=editor.singleEditor;
+  const editor=inspectAleksEditor(document);
   const graphing=prompt.graphingExerciseDetected;
+  const quadratic=readable && !graphing && Boolean(quadraticForZeros(prompt.statement!));
+  const power=quadratic?inspectPowerControl(document):undefined;
   const graph=graphing && !prompt.diagramReferenceDetected?inspectParabolaGrid(document):undefined;
-  const roots=answerRoots(document);
+  const roots=quadratic?quadraticRoots(document):answerRoots(document);
+  const single=quadratic && roots.length?inspectEditorRoot(roots[0]):editor.singleEditor;
   if(roots.length>MAX_ASSIST_FIELDS)throw Error('Hay demasiados recuadros para esta consulta.');
   const table=readable ? numericAnswerTable(roots) : undefined;
   const tableFits=table && prompt.statement!.length+1+table.description.length<=8000;
   const observedChoice=!graphing ? inspectAleksChoice(document) : undefined;
   const mixedChoices=Boolean(observedChoice && roots.length);
-  const choiceEditor=!roots.length ? observedChoice : undefined;
-  const diagnosis=!graphing && !roots.length && !choiceEditor ? aleksChoiceDiagnostics(document) : undefined;
+  const choiceEditor=!quadratic && !roots.length ? observedChoice : undefined;
+  const diagnosis=!graphing && !quadratic && !roots.length && !choiceEditor ? aleksChoiceDiagnostics(document) : undefined;
   const choiceExpected=Boolean(choiceEditor || diagnosis?.intent || diagnosis?.candidateCount);
   const definitions = readable ? requestedEventLabels(prompt.statement!) : undefined;
   const rowOrder = probabilityRowOrder(roots);
@@ -62,6 +67,8 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   let fields: AssistContext['fields'];
   if (graphing) {
     fields = [{ key:'answer',label:'Puntos y trazo de la función' }];
+  } else if(quadratic) {
+    fields = [{ key:'answer',label:'Función cuadrática' }];
   } else if (choiceExpected) {
     fields = [{ key:'answer',label:choiceEditor?.choice.mode==='single'?'Opción única':'Opciones a marcar' }];
   } else if (editor.circleTable.status === 'observed') {
@@ -87,6 +94,14 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   const readbacks=multiple ? roots.map(inspectEditorRoot) : undefined;
   if(graphing) {
     fill_blockers.push('graph_editor');
+  } else if(quadratic) {
+    if(!roots.length)fill_blockers.push('editor_missing');
+    else if(single.status!=='observed')fill_blockers.push('editor_structure');
+    else {
+      if(single.disabled)fill_blockers.push('editor_disabled');
+      if(single.readback.status!=='empty' || single.readback.fixed_unit)fill_blockers.push('editor_not_empty');
+    }
+    if(power?.visible!==1 || power.enabled!==1)fill_blockers.push('power_control');
   } else if(choiceExpected) {
     if(!choiceEditor)fill_blockers.push('choice_unrecognized');
     else {
@@ -108,13 +123,14 @@ export async function assistContext(document:Document,allowImage=false):Promise<
     if(single.readback.status==='readable')fill_blockers.push('editor_not_empty');
     if(single.readback.status==='unsupported')fill_blockers.push('unsupported_readback');
   }
-  if(mixedChoices)fill_blockers.push('mixed_response_controls');
+  if(mixedChoices || (quadratic && observedChoice))fill_blockers.push('mixed_response_controls');
   if(editor.resultMarker.positiveMessageCount>0 || editor.nextControl.count>0 || editor.nextTopicControl.count>0)fill_blockers.push('result_present');
   if(prompt.diagramReferenceDetected && !graphing)fill_blockers.push('diagram_required');
-  const can_fill_integer=!choiceExpected && fill_blockers.length===0;
+  const can_fill_integer=!quadratic && !choiceExpected && fill_blockers.length===0;
   const can_fill_fraction=can_fill_integer;
   const canDraw=Boolean(graph && isEmptyParabolaGrid(graph) && !fill_blockers.includes('result_present'));
   const canSelect=Boolean(choiceEditor && fill_blockers.length===0);
+  const canFillQuadratic=quadratic && fill_blockers.length===0;
   // Cuando la lectura estructurada falla, el texto/MathML se usa solo en el
   // hash local. La IA recibe la captura elegida, sin HTML o enlaces de sesión.
   const fallback=readable?undefined:[prompts[0].textContent?.slice(0,8000),[...prompts[0].querySelectorAll('[mathml]')].slice(0,100).map(node=>node.getAttribute('mathml')?.slice(0,1000))];
@@ -123,15 +139,17 @@ export async function assistContext(document:Document,allowImage=false):Promise<
   const source=JSON.stringify([prompt.fingerprint,fallback,fields,fill_blockers,editor.inputDiagnostics.presentCount,
     single.status,single.rootCount,single.disabled,single.readback,editor.circleTable,readbacks,
     ...(tableFits?[table.signature]:[]),
-    ...(graphing?[graph?.signature,canDraw]:[]),...(choiceExpected?[choiceEditor?.signature,canSelect]:[])]);
+    ...(graphing?[graph?.signature,canDraw]:[]),...(choiceExpected?[choiceEditor?.signature,canSelect]:[]),
+    ...(quadratic?[power,canFillQuadratic]:[])]);
   const fingerprint=[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(source)))].map(value=>value.toString(16).padStart(2,'0')).join('');
   return assistContextSchema.parse({fingerprint,statement:readable?(tableFits?`${prompt.statement}\n${table.description}`:prompt.statement):'No fue posible leer el enunciado como texto estructurado. Interpreta únicamente el ejercicio visible en la captura adjunta; si faltan datos, indícalo.',
     fields,diagram_required:!readable || Boolean(prompt.diagramReferenceDetected),can_fill_integer,can_fill_fraction,fill_blockers,
     ...(graphing?{can_draw_parabola:canDraw}:{}),
     ...(choiceEditor?{choice:choiceEditor.choice,can_select_options:canSelect}:{}),
     ...(choiceExpected && diagnosis?{choice_diagnostic:diagnosis}:{}),
-    ...(!can_fill_integer && !canDraw && !canSelect?{response_controls:inspectResponseControls(document)}:{}),
-    ...(!graphing && !choiceExpected && fields.length===1 && single.readback.fixed_unit?{fixed_unit:single.readback.fixed_unit}:{})});
+    ...(quadratic?{can_fill_quadratic:canFillQuadratic,power_control:power}:{}),
+    ...(!can_fill_integer && !canDraw && !canSelect && !canFillQuadratic?{response_controls:inspectResponseControls(document)}:{}),
+    ...(!quadratic && !graphing && !choiceExpected && fields.length===1 && single.readback.fixed_unit?{fixed_unit:single.readback.fixed_unit}:{})});
 }
 
 /** El usuario confirmó la conversión automática de a/b en fracción vertical.
@@ -140,6 +158,52 @@ export async function assistContext(document:Document,allowImage=false):Promise<
  */
 export type FieldAnswer={field_key:string;value:string;unit?:string};
 export type NativeInput=(guard:()=>Promise<void>)=>Promise<void>;
+export async function fillQuadraticAnswer(document:Document,fingerprint:string,value:string,signal:AbortSignal,nativeInput:NativeInput) {
+  signal.throwIfAborted();
+  const before=await assistContext(document);
+  if(before.fingerprint!==fingerprint || !before.can_fill_quadratic || quadraticForZeros(before.statement)!==value) {
+    throw Error('Cambió el ejercicio, el recuadro o el botón de exponente. Vuelve a leer la actividad.');
+  }
+  const prompt=await readAleksPrompt(document);
+  const [root]=quadraticRoots(document);
+  const input=root?.querySelector<HTMLInputElement>(TEXT_EDITOR_INPUT);
+  const readback=root && inspectEditorRoot(root).readback;
+  if(!root || !input || readback?.status!=='empty' || readback.fixed_unit) {
+    throw Error('El recuadro de la función dejó de estar vacío o cambió de formato.');
+  }
+  const checkEditor=()=>{
+    signal.throwIfAborted();
+    if(!root.isConnected || quadraticRoots(document)[0]!==root || !input.isConnected ||
+      root.querySelector(TEXT_EDITOR_INPUT)!==input || document.activeElement!==input ||
+      !document.hasFocus() || disabled(input) || input.readOnly ||
+      inspectAleksChoice(document))throw Error('Cambió el editor o el foco de ALEKS. El teclado se detuvo.');
+  };
+  const guard=async()=>{
+    const current=await readAleksPrompt(document);
+    checkEditor();
+    const editor=inspectAleksEditor(document);
+    if(current.status!=='readable' || current.fingerprint!==prompt.fingerprint ||
+      editor.resultMarker.positiveMessageCount || editor.nextControl.count || editor.nextTopicControl.count)throw Error('Cambió el ejercicio antes de comprobar la función.');
+  };
+  signal.throwIfAborted();
+  input.focus();
+  const focused=await assistContext(document);
+  if(focused.fingerprint!==fingerprint || !focused.can_fill_quadratic)throw Error('El editor cambió al recibir el foco.');
+  await guard();
+  await nativeInput(guard);
+  const deadline=Date.now()+1600;
+  while(Date.now()<deadline) {
+    await guard();
+    if(readQuadraticEditor(root)===value) {
+      return ()=>{
+        checkEditor();
+        if(readQuadraticEditor(root)!==value)throw Error('La función o el exponente cambió antes de verificar. No se entregó la respuesta.');
+      };
+    }
+    await new Promise(resolve=>setTimeout(resolve,50));
+  }
+  throw Error('No se pudo comprobar la función escrita y su exponente en el recuadro de ALEKS. No se entregó la respuesta.');
+}
 export async function fillAssistAnswer(document:Document,fingerprint:string,value:string|FieldAnswer[],signal:AbortSignal,nativeInput?:NativeInput) {
   if(Array.isArray(value))return fillEditorAnswers(document,fingerprint,value,signal,nativeInput);
   const answer=parseSupportedAnswer(value);

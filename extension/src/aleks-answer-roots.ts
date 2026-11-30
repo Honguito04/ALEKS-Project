@@ -62,3 +62,14 @@ export function answerRoots(document: Document): HTMLElement[] {
     a.getBoundingClientRect().left - b.getBoundingClientRect().left);
   return hasProbability && !probabilityRowOrder(ordered) ? [] : ordered;
 }
+
+/** La etiqueta de una función solo se admite en el recorrido cuadrático. */
+export function quadraticRoots(document: Document): HTMLElement[] {
+  const roots=[...document.querySelectorAll<HTMLElement>('.ansed_root')].filter(root=>
+    visible(root) && !root.closest('#algoPrompt,[inert]') && root.querySelector('input.ansed_input'));
+  if(roots.length!==1)return [];
+  const input=roots[0].querySelector<HTMLInputElement>(TEXT_EDITOR_INPUT);
+  if(!input || input.closest('[aria-hidden="true"],[hidden],[inert]'))return [];
+  const label=input.getAttribute('aria-label')?.replace(/\s/gu,'');
+  return input.matches(GENERIC_EDITOR) || label==='f(x)=' ? roots : [];
+}

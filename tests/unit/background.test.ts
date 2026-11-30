@@ -779,6 +779,80 @@ it.each(['authorized','focus-lost','capability-revoked'] as const)('web → back
   }
 });
 
+it.each(['authorized','no-final-check','foreign-document','focus-lost-before-verify'] as const)(
+  'web → background vincula la potencia y su comprobación al documento autorizado: %s',async mode=>{
+    const origin='https://bridge.example.test',documentId='aleks-quadratic-document',value='x^2+7x+10';
+    delete session.auth;
+    url=ALEKS_ACTIVITY+'/quadratic-fixture';
+    const context={...assistContext,statement:'Escribir una función cuadrática f cuyos ceros sean −5 y −2.',
+      fields:[{key:'answer',label:'Función cuadrática'}],can_fill_integer:false,can_fill_fraction:false,
+      can_fill_quadratic:true,power_control:{count:1,visible:1,enabled:1},fill_blockers:[]};
+    let accept!:(port:chrome.runtime.Port)=>void,receive!:(message:unknown)=>void,closed!:()=>void;
+    const replies:any[]=[];
+    (chrome.runtime as any).onConnectExternal={addListener:(fn:typeof accept)=>{accept=fn;}};
+    chrome.scripting.executeScript=vi.fn(async()=>[{documentId,frameId:0}]) as any;
+    chrome.windows.update=vi.fn(async()=>({id:1,focused:true})) as any;
+    chrome.tabs.update=vi.fn(async()=>({id:7,url,active:true,windowId:1})) as any;
+    fetchMock.mockImplementation(async(destination:string,options?:RequestInit)=>{
+      if(destination.endsWith('/session'))return Response.json({user:{id:'account'}});
+      if(options?.method==='DELETE')return new Response(null,{status:204});
+      if(options?.method==='POST')return Response.json({id:crypto.randomUUID()});
+      return Response.json({status:'completed',result:{fingerprint:context.fingerprint,model:'',provider:'deterministic',
+        provider_calls:0,verified:true,verification:'quadratic_zeros',proposal:{status:'proposed',answers:[
+          {field_key:'answer',value,unit:''}
+        ],explanation:'Función exacta.',missing_information:[]}}});
+    });
+    tabsSend.mockImplementation(async(_id:number,message:Record<string,unknown>,options?:chrome.tabs.MessageSendOptions)=>{
+      if(message.type==='assistContext')return {ok:true,data:context};
+      if(message.type==='nativeGuard')expect(options?.documentId).toBe(documentId);
+      if(message.type!=='automationSubmitQuadratic')return {ok:true,data:true};
+      expect(options?.documentId).toBe(documentId);
+      expect(message).toMatchObject({value,fingerprint:context.fingerprint,runId:expect.any(String),nativeWriteId:expect.any(String)});
+      const sender={...content(),origin:ALEKS_ACTIVITY,documentId:mode==='foreign-document'?'another-document':documentId};
+      if(mode==='authorized')sender.url=ALEKS_ACTIVITY+'/previous-route';
+      const check={scope:'content',type:'nativeQuadraticCheck',writeId:message.nativeWriteId};
+      expect((await send(check,sender)).ok).toBe(false);
+      const typed=await send({...check,type:'nativeType'},sender);
+      expect(typed.ok).toBe(mode!=='foreign-document');
+      if(mode==='focus-lost-before-verify')nativeFocused=false;
+      if(mode!=='no-final-check')expect((await send(check,sender)).ok).toBe(mode==='authorized');
+      if(mode==='authorized')expect((await send(check,sender)).ok).toBe(false);
+      // Aunque el adaptador informe aceptación, el worker exige su propia comprobación.
+      return {ok:true,data:{status:'accepted'}};
+    });
+    vi.stubGlobal('__BRIDGE_WEB_ORIGIN__',origin);vi.stubGlobal('__TEST_LEGACY_EXTENSION__',false);vi.resetModules();
+    await import('../../extension/src/background');
+    accept({name:'aleks-web-bridge-v1',sender:{url:origin+'/app/',origin,frameId:0,documentId:'web-document',tab:{id:99,url:origin+'/app/'}},
+      onMessage:{addListener:(fn:typeof receive)=>{receive=fn;}},onDisconnect:{addListener:(fn:typeof closed)=>{closed=fn;}},
+      postMessage:(message:any)=>replies.push(message),disconnect:()=>closed()} as any);
+    async function command(name:string,data:Record<string,unknown>={}) {
+      const requestId=crypto.randomUUID();receive({requestId,command:name,...data});
+      await vi.waitFor(()=>expect(replies.some(reply=>reply.requestId===requestId)).toBe(true));
+      return replies.find(reply=>reply.requestId===requestId);
+    }
+    try {
+      expect((await command('connect',{writerVersion:WRITER_VERSION,token:'x'.repeat(43)})).ok).toBe(true);
+      expect((await command('bind',{tabId:7})).ok).toBe(true);
+      const preview=await command('preview');
+      expect(preview.ok,preview.error).toBe(true);
+      const started=await command('start',{fingerprint:context.fingerprint,proposalId:preview.value.proposal.id,nativeKeyboard:true,
+        limits:{maxExercises:1,maxMinutes:1,maxAICalls:2}});
+      expect(started.ok,started.error).toBe(true);
+      const phase=mode==='authorized'?'COMPLETADO':'DETENIDO',accepted=mode==='authorized'?1:0;
+      await vi.waitFor(()=>expect(replies.some(reply=>reply.value?.automation?.phase===phase && reply.value.automation.accepted===accepted)).toBe(true));
+      expect(adapterCalls('automationSubmitQuadratic')).toHaveLength(1);
+      if(mode==='foreign-document')expect(nativeAttach).not.toHaveBeenCalled();
+      else {
+        expect(nativeCommand.mock.calls.filter(call=>call[2].type==='keyDown').map(call=>call[2].key))
+          .toEqual(['x','^','2','ArrowRight','+','7','x','+','1','0']);
+        expect(nativeDetach).toHaveBeenCalledExactlyOnceWith({tabId:7});
+      }
+    } finally {
+      closed?.();
+      vi.stubGlobal('__BRIDGE_WEB_ORIGIN__',undefined);
+    }
+  });
+
 it.each(['same-document','automatic','detached-before-verify','focus-lost-before-verify',
   'foreign-document','foreign-origin','changed-url','wrong-step','wrong-nonce','focus-lost','stopped'] as const)(
   'web → background → dibujo vincula los clics al documento principal: %s',async boundary=>{

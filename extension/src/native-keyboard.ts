@@ -1,5 +1,6 @@
 import { parseSupportedAnswer } from './answer-format';
 import type { PlotPoint } from './parabola-answer';
+import { parseQuadraticAnswer } from './quadratic-answer';
 
 export interface NativeKeyboardDependencies {
   /** Comprueba permiso, sesión, origen y pestaña activa elegida. */
@@ -45,24 +46,31 @@ async function withNativeInput<T>(tabId:number,deps:NativeSessionDependencies,de
   }
 }
 
-const numericPunctuation = {
+const namedKeys = {
   '/': { code:'Slash', windowsVirtualKeyCode:191 },
   ',': { code:'Comma', windowsVirtualKeyCode:188 },
   '.': { code:'Period', windowsVirtualKeyCode:190 },
   '-': { code:'Minus', windowsVirtualKeyCode:189 },
+  'x': { code:'KeyX', windowsVirtualKeyCode:88 },
+  '^': { code:'Digit6', windowsVirtualKeyCode:54, modifiers:8 },
+  '+': { code:'Equal', windowsVirtualKeyCode:187, modifiers:8 },
+  ArrowRight: { code:'ArrowRight', windowsVirtualKeyCode:39 },
 };
 
-/** Teclea una respuesta numérica sin Enter y confirma la representación por DOM. */
-export async function typeNativeAnswer(tabId:number,value:string,deps:NativeKeyboardDependencies):Promise<void> {
-  const answer=parseSupportedAnswer(value);
+/** Escribe únicamente la gramática autorizada sin enviar Enter. */
+export async function typeNativeAnswer(tabId:number,value:string,deps:NativeKeyboardDependencies,format?:'quadratic'):Promise<void> {
+  const answer=format==='quadratic'?parseQuadraticAnswer(value):parseSupportedAnswer(value)?.value;
   if(!answer)throw Error('Respuesta no admitida para el teclado de Chrome.');
+  // ALEKS usa ^ para entrar en el exponente y flecha derecha para volver a la base.
+  const keys=format==='quadratic'?[...answer.slice(0,3),'ArrowRight',...answer.slice(3)]:[...answer];
   await withNativeInput(tabId,deps,'teclado',async({target,current,checked})=>{
-    for(const character of answer.value) {
+    for(const character of keys) {
       await checked();await deps.guard();current();
-      const key={key:character,...(numericPunctuation[character as keyof typeof numericPunctuation] ??
+      const key={key:character,...(namedKeys[character as keyof typeof namedKeys] ??
         {code:`Digit${character}`,windowsVirtualKeyCode:character.charCodeAt(0)})};
+      const text=character==='ArrowRight'?{}:{text:character,unmodifiedText:character};
       await checked();
-      try {await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',{type:'keyDown',...key,text:character,unmodifiedText:character});}
+      try {await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',{type:'keyDown',...key,...text});}
       catch {throw Error('Chrome no pudo escribir el siguiente carácter. Revisa el recuadro; no se reintentará.');}
       current();await checked();
       try {await chrome.debugger.sendCommand(target,'Input.dispatchKeyEvent',{type:'keyUp',...key});}

@@ -113,6 +113,14 @@ if(!window.__mathAssistantLoaded) {
           if(typeof message.fingerprint!=='string' || (typeof message.value!=='string' && !Array.isArray(message.value)))throw Error('Propuesta inválida');
           assistAbort=new AbortController();return await submission.submit(message.fingerprint,message.value,assistAbort.signal,nativeWriter(message.nativeWriteId));
         }
+        if(message.type==='automationSubmitQuadratic' && !simulatorURL(location.href)) {
+          if(!automationId || message.runId!==automationId)throw Error('Recorrido detenido o reemplazado.');
+          if(typeof message.nativeWriteId!=='string' || typeof message.fingerprint!=='string' || typeof message.value!=='string')throw Error('Escritura de exponente no autorizada.');
+          const writeId=message.nativeWriteId;
+          assistAbort=new AbortController();
+          return await submission.submitQuadratic(message.fingerprint,message.value,assistAbort.signal,nativeWriter(writeId)!,
+            ()=>rpc('nativeQuadraticCheck',{writeId}));
+        }
         if(message.type==='automationNext' && !simulatorURL(location.href)) {
           if(!automationId || message.runId!==automationId)throw Error('Recorrido detenido o reemplazado.');
           assistAbort=new AbortController();await submission.next(assistAbort.signal);return true;

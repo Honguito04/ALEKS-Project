@@ -23,7 +23,7 @@ Consulta la [guía de instalación paso a paso](docs/GUIA_DESDE_CERO.md) y la [g
 
 Detén el servidor anterior con **Ctrl+C**. Si usas Git, ejecuta `scripts\update-web.cmd` en la misma carpeta. Si usas ZIP, extrae la versión nueva en otra carpeta y ejecuta `scripts\start-web.cmd`. El iniciador reutiliza cuentas y configuración de `%LOCALAPPDATA%\ALEKS-Project`.
 
-Recarga la extensión desde la carpeta `dist` indicada por el iniciador. Si Chrome apunta al ZIP anterior, carga el `dist` nuevo. Recarga ALEKS y la web antes de vincular. La versión actual muestra **Web 0.6.3 · Extensión 0.6.3**.
+Recarga la extensión desde la carpeta `dist` indicada por el iniciador. Si Chrome apunta al ZIP anterior, carga el `dist` nuevo. Recarga ALEKS y la web antes de vincular. La versión actual muestra **Web 0.6.4 · Extensión 0.6.4**.
 
 Si necesitas migrar una cuenta anterior al perfil persistente o editar el modelo y la clave del servidor, sigue la [guía de actualización de Windows](docs/WEB.md#actualizar-la-instalacion-local-de-windows).
 
@@ -32,6 +32,7 @@ Si necesitas migrar una cuenta anterior al perfil persistente o editar el modelo
 - Recuadros numéricos vacíos con enteros, decimales o fracciones reducidas, incluidos negativos. En tablas compatibles, se admiten hasta doce recuadros. La extensión lee cada valor y unidad antes de verificar.
 - Grupos compatibles de selección única o múltiple y un menú desplegable nativo con opciones legibles. La web muestra las opciones propuestas y la extensión comprueba la selección antes de verificar.
 - Parábolas en forma de vértice o desarrollada con cinco puntos enteros y una cuadrícula vacía compatible. La extensión confirma los cinco puntos y la curva antes de verificar.
+- Funciones cuadráticas definidas por dos ceros enteros. La vista previa calcula la forma desarrollada y la extensión comprueba el superíndice y todos los términos en un editor compatible antes de verificar.
 - Unidades fijas o botones reconocidos de cm, cm² y cm³.
 - Comprobadores que resuelven algunas plantillas, como la probabilidad de dos lanzamientos de un dado, sin llamar a Gemini.
 

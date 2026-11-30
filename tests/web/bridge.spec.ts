@@ -20,8 +20,9 @@ test.beforeAll(async({request})=>{
 });
 
 const graphStatement='Traza la gráfica de y = (x + 5)^2 + 1.';
-async function prepare(page: Page, options:{version?:string;legacy?:boolean;fields?:number;decimal?:boolean;events?:boolean;blocked?:boolean;graph?:boolean;graphUnverified?:boolean;choice?:string}={}) {
-  await page.addInitScript(({version,legacy,fields,decimal,events,blocked,graph,graphUnverified,graphStatement,choice}) => {
+const quadraticStatement='Escribir una función cuadrática f cuyos ceros sean −5 y −2.';
+async function prepare(page: Page, options:{version?:string;legacy?:boolean;fields?:number;decimal?:boolean;events?:boolean;blocked?:boolean;graph?:boolean;graphUnverified?:boolean;choice?:string;quadratic?:boolean}={}) {
+  await page.addInitScript(({version,legacy,fields,decimal,events,blocked,graph,graphUnverified,graphStatement,choice,quadratic,quadraticStatement}) => {
     const context = choice ? {
       fingerprint:'a'.repeat(64), statement:'Marcar cada proposición que sea verdadera.',
       fields:[{key:'answer',label:'Opciones a marcar'}],diagram_required:false,can_fill_integer:false,
@@ -33,17 +34,23 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
     } : graph ? {
       fingerprint:'a'.repeat(64),statement:graphStatement,fields:[{key:'answer',label:'Puntos y trazo de la función'}],
       diagram_required:false,can_fill_integer:false,can_fill_fraction:false,can_draw_parabola:!blocked,fill_blockers:['graph_editor']
+    } : quadratic ? {
+      fingerprint:'a'.repeat(64),statement:quadraticStatement,fields:[{key:'answer',label:'Función cuadrática'}],
+      diagram_required:false,can_fill_integer:false,can_fill_fraction:false,can_fill_quadratic:!blocked,
+      fill_blockers:blocked?['power_control']:[],
+      power_control:blocked?{count:0,visible:0,enabled:0}:{count:1,visible:1,enabled:1}
     } : {
       fingerprint:'a'.repeat(64), statement:'Hay 4 nadadores y dos premios por puestos distintos.',
       fields:events?[{key:'field_1',label:'P(A): La suma es mayor que 9.'},{key:'field_2',label:'P(B): La suma es divisible entre 2 o 6 (o ambos).'}]:fields>1?Array.from({length:fields},(_,index)=>({key:`field_${index+1}`,label:`Recuadro ${index+1}`})):[{key:'answer',label:'Número de maneras'}], diagram_required:false,can_fill_integer:!blocked,can_fill_fraction:!blocked,fill_blockers:blocked?['editor_missing']:[],
       ...(blocked?{response_controls:{tables:1,draggable:3}}:{}) };
-    const exact=(graph && !graphUnverified)||events;
+    const exact=(graph && !graphUnverified)||events||quadratic;
     const answers=choice?[{field_key:'answer',value:choice,unit:''}]
       :graph?[{field_key:'answer',value:'(-5, 1), (-7, 5), (-6, 2), (-4, 2), (-3, 5)',unit:''}]
+      :quadratic?[{field_key:'answer',value:'x^2+7x+10',unit:''}]
       :events?[{field_key:'field_2',value:'1/2',unit:''},{field_key:'field_1',value:'1/6',unit:''}]
       :context.fields.map(field=>({field_key:field.key,value:decimal?'169,56':'12',unit:decimal?'cm²':''}));
     const proposal = {id:'00000000-0000-4000-8000-000000000021',context,
-      result:{fingerprint:context.fingerprint,model:exact?'':'mock-gemini',provider:exact?'deterministic':'gemini',provider_calls:exact?0:1,verified:exact,verification:graph && exact?'parabola_points':events?'two_dice_events':'none',
+      result:{fingerprint:context.fingerprint,model:exact?'':'mock-gemini',provider:exact?'deterministic':'gemini',provider_calls:exact?0:1,verified:exact,verification:graph && exact?'parabola_points':events?'two_dice_events':quadratic?'quadratic_zeros':'none',
         proposal:{status:'proposed',answers,explanation:'Propuesta simulada para probar la interfaz del puente.',missing_information:[]}}};
     let state:any={connected:true,writerVersion:version,providerCalls:0},listeners:((message:any)=>void)[]=[],disconnects:(()=>void)[]=[];
     let deferred:any;
@@ -80,9 +87,9 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
           queueMicrotask(()=>api.emit({requestId:message.requestId,ok:true,value}));
         }};
     }}}});
-  },{version:options.version??WRITER_VERSION,legacy:options.legacy??false,fields:options.fields??1,decimal:options.decimal??false,events:options.events??false,blocked:options.blocked??false,graph:options.graph??false,graphUnverified:options.graphUnverified??false,graphStatement,choice:options.choice??''});
+  },{version:options.version??WRITER_VERSION,legacy:options.legacy??false,fields:options.fields??1,decimal:options.decimal??false,events:options.events??false,blocked:options.blocked??false,graph:options.graph??false,graphUnverified:options.graphUnverified??false,graphStatement,choice:options.choice??'',quadratic:options.quadratic??false,quadraticStatement});
   await page.goto('/app/');
-  await page.getByLabel('Correo electrónico').fill(options.graph || options.events || options.choice ? exactAccount : options.decimal ? decimalAccount : account);
+  await page.getByLabel('Correo electrónico').fill(options.graph || options.events || options.choice ? exactAccount : options.decimal || options.quadratic ? decimalAccount : account);
   await page.getByLabel('Contraseña',{exact:true}).fill(password);
   await page.getByRole('button',{name:'Entrar',exact:true}).click();
   await expect(page.getByRole('button',{name:'Cerrar sesión'})).toBeVisible();
@@ -133,6 +140,32 @@ test('opciones: una propuesta con un identificador desconocido queda bloqueada',
   await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo seleccionar opciones/ }), /selección válida/);
   await expect(page.getByRole('list', { name:'Opciones propuestas' })).toHaveCount(0);
 });
+
+for (const blocked of [false, true]) {
+  test(`cuadrática: conserva la vista previa ${blocked ? 'sin' : 'con'} botón de potencia`, async ({page}) => {
+    await prepare(page, {quadratic:true,blocked});
+    await bindRead(page, '7', quadraticStatement);
+    const powerStatus = page.locator('.bridge-diagnostics > div').filter({hasText:'Botón de potencia'}).locator('dd');
+    await expect(powerStatus).toContainText(blocked ? /^no detectado/i : /^detectado/i);
+    const consent = page.getByRole('checkbox', {name:/Autorizo escribir/});
+    if (!blocked) await expectStartDiagnosis(page, consent, /vista previa/i);
+    await page.getByRole('button', {name:'Consultar vista previa'}).click();
+    await expect(page.getByText('Resultado comprobado', {exact:true})).toBeVisible();
+    await expect(page.locator('.bridge-proposal strong')).toHaveText(/x2\s*\+\s*7x\s*\+\s*10/);
+    await expect(page.locator('.bridge-proposal strong sup')).toHaveText('2');
+    if (blocked) {
+      await expectStartDiagnosis(page, consent, /potencia|exponente/i);
+      await expect(page.getByRole('alert')).not.toContainText('entero, decimal o fracción');
+      return;
+    }
+    await expectStartDiagnosis(page, consent, /teclado de Chrome/i);
+    await page.getByLabel('Usar teclado de Chrome en la pestaña vinculada').check();
+    await consent.check();
+    await page.getByRole('button', {name:'Autorizar e iniciar recorrido'}).click();
+    const commands = await page.evaluate(() => (window as any).bridgeMock.commands.filter((command:any) => command.command==='start'));
+    expect(commands).toMatchObject([{proposalId:'00000000-0000-4000-8000-000000000021',fingerprint:'a'.repeat(64),nativeKeyboard:true}]);
+  });
+}
 
 test('una captura autorizada puede crear la vista previa sin lectura previa', async ({ page }) => {
   await prepare(page, { blocked:true });

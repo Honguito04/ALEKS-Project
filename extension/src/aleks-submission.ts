@@ -1,5 +1,5 @@
 import { sameAnswer } from './answer-format';
-import { assistContext,fillAssistAnswer,type FieldAnswer,type NativeInput } from './aleks-assist';
+import { assistContext,fillAssistAnswer,fillQuadraticAnswer,type FieldAnswer,type NativeInput } from './aleks-assist';
 import { answerUnit } from './answer-units';
 import { answerRoots,probabilityRowOrder } from './aleks-answer-roots';
 import { inspectEditorRoot } from './aleks-single-editor';
@@ -124,6 +124,11 @@ export class AleksSubmission {
         if(!root.isConnected || !visible(root) || !valid)throw Error('El recuadro cambió antes de verificar. No se entregó la respuesta.');
       }};
     });
+  }
+  submitQuadratic(fingerprint:string,value:string,signal:AbortSignal,nativeInput:NativeInput,authorize:()=>Promise<void>) {
+    return this.verify(signal,async()=>({
+      confirm:await fillQuadraticAnswer(this.document,fingerprint,value,signal,nativeInput)
+    }),{authorize});
   }
   submitParabola(fingerprint:string,points:PlotPoint[],signal:AbortSignal,click:GraphClick,authorize:()=>Promise<void>) {
     return this.verify(signal,async promptFingerprint=>{

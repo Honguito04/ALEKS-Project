@@ -17,6 +17,7 @@ from .models import Strict
 from .counting import ordered_prizes
 from .graphing import parabola_points
 from .probability import independent_boxes, independent_spins, two_dice_events
+from .quadratics import quadratic_zeros
 from .answer_text import normalize_numeric_answer
 from .assist_checks import VisualCalculation, check_calculations
 
@@ -210,7 +211,9 @@ class AssistProposal(Strict):
         return self
 
 
-ExactVerification = Literal["ordered_prizes", "independent_boxes", "independent_spins", "two_dice_events", "parabola_points"]
+ExactVerification = Literal[
+    "ordered_prizes", "independent_boxes", "independent_spins", "two_dice_events", "parabola_points", "quadratic_zeros"
+]
 
 
 class AssistResult(Strict):
@@ -251,7 +254,7 @@ def exact_text_proposal(context: AssistContext) -> tuple[AssistProposal, ExactVe
                 missing_information=[],
             ), "parabola_points"
         for checker, verification in ((ordered_prizes, "ordered_prizes"), (independent_boxes, "independent_boxes"),
-                                      (independent_spins, "independent_spins")):
+                                      (independent_spins, "independent_spins"), (quadratic_zeros, "quadratic_zeros")):
             exact = checker(context.statement)
             if exact is not None:
                 return AssistProposal(status="proposed",

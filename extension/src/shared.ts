@@ -54,7 +54,8 @@ export interface SingleEditorObservation {
 }
 export const fillBlockerSchema=z.enum(['unreadable_prompt','editor_missing','field_count_mismatch','multiple_editors','editor_structure','editor_disabled',
   'editor_not_empty','unsupported_readback','result_present','diagram_required','graph_editor','image_based_proposal','answer_format','no_answer','fraction_control',
-  'choice_unrecognized','choice_not_empty','choice_disabled','choice_answer','mixed_response_controls','unknown']);
+  'choice_unrecognized','choice_not_empty','choice_disabled','choice_answer','mixed_response_controls',
+  'power_control','quadratic_answer','unknown']);
 export type FillBlocker=z.infer<typeof fillBlockerSchema>;
 export const assistChoiceKeySchema=z.string().regex(/^option_(?:[1-9]|1[0-2])$/u);
 export const assistChoiceKeysSchema=z.array(assistChoiceKeySchema).min(1).max(12)
@@ -81,14 +82,19 @@ export const assistContextSchema=z.object({
   diagram_required:z.boolean(),can_fill_integer:z.boolean(),can_fill_fraction:z.boolean().optional(),can_draw_parabola:z.boolean().optional(),
   choice:assistChoiceSchema.optional(),can_select_options:z.boolean().optional(),choice_diagnostic:choiceDiagnosticSchema.optional(),
   response_controls:responseControlsSchema.optional(),
+  can_fill_quadratic:z.boolean().optional(),
+  power_control:z.object({count:z.number().int().nonnegative(),visible:z.number().int().nonnegative(),enabled:z.number().int().nonnegative()}).strict().optional(),
   fixed_unit:z.enum(fixedUnits).optional(),fill_blockers:z.array(fillBlockerSchema).max(fillBlockerSchema.options.length).default([])
-}).strict().refine(context=>context.choice
+}).strict().refine(context=>!context.can_fill_quadratic ||
+  (context.power_control?.visible===1 && context.power_control.enabled===1 && !context.diagram_required && !context.fill_blockers.length &&
+    !context.choice && !context.can_fill_integer && !context.can_fill_fraction && !context.can_draw_parabola && !context.fixed_unit &&
+    context.fields.length===1 && context.fields[0].key==='answer')).refine(context=>context.choice
   ? context.fields.length===1 && context.fields[0].key==='answer' && !context.can_fill_integer && !context.can_fill_fraction && !context.can_draw_parabola
   : context.can_select_options!==true);
 export type AssistContext=z.infer<typeof assistContextSchema>;
 export const assistResultSchema=z.object({
   fingerprint:z.string().regex(/^[a-f0-9]{64}$/),model:z.string().max(200),provider:z.enum(['ollama','gemini','deterministic']),provider_calls:z.number().int().min(0).max(2),verified:z.boolean(),
-  verification:z.enum(['none','ordered_prizes','independent_boxes','independent_spins','two_dice_events','parabola_points']).default('none'),
+  verification:z.enum(['none','ordered_prizes','independent_boxes','independent_spins','two_dice_events','parabola_points','quadratic_zeros']).default('none'),
   proposal:z.object({status:z.enum(['proposed','needs_context','unable_to_solve']),answers:z.array(z.object({field_key:z.string().regex(/^[a-z][a-z0-9_]{0,39}$/),value:z.string().min(1).max(500),unit:z.string().max(40)}).strict()).max(MAX_ASSIST_FIELDS),
     explanation:z.string().min(1).max(4000),missing_information:z.array(z.string().trim().min(1).max(300)).max(10)}).strict()
 }).strict().superRefine((result,ctx)=>{

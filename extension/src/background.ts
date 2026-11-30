@@ -3,6 +3,7 @@ import { BACKEND, ALEKS_ORIGINS, MAX_ASSIST_FIELDS, allowedTab, simulatorURL, ex
 import { typeNativeAnswer,withNativePlot,type NativePlotClick } from './native-keyboard';
 import { parabolaPointsSchema } from './parabola-answer';
 import { parseSupportedAnswer } from './answer-format';
+import { parseQuadraticAnswer } from './quadratic-answer';
 import { AleksAutomation,automationLimitsSchema,type AutomationView } from './aleks-automation';
 import { answerPayload,captureFillPolicy,requireAssistImage,proposalFillMessages,fillBlockerMessages } from './assist-readiness';
 import { WebBridge,BRIDGE_WEB_ORIGIN } from './web-bridge';
@@ -29,7 +30,8 @@ function cancelNative(id:number) {
   nativePlots.get(id)?.abort.abort();
   choiceWrites.delete(id);
 }
-type NativeWrite={id:string;url:string;values:string[];index:number;used:boolean;abort:AbortController;current:()=>boolean};
+type NativeWrite={id:string;url:string;values:string[];index:number;used:boolean;abort:AbortController;current:()=>boolean;
+  documentId?:string;format?:'quadratic';checkedForSubmit?:boolean};
 const nativeWrites=new Map<number,NativeWrite>();
 type NativePlot={id:string;url:string;documentId:string;next:number;busy:boolean;abort:AbortController;
   click?:NativePlotClick;checkBeforeSubmit?:()=>Promise<void>;checkedForSubmit?:boolean;current:()=>boolean};
@@ -69,6 +71,11 @@ async function deliverParabola(id:number,type:'drawParabola'|'automationSubmitPa
 async function deliverAnswer(id:number,type:string,data:Record<string,unknown>,current=()=>true) {
   if(type==='drawParabola' || type==='automationSubmitParabola')return deliverParabola(id,type,data,current);
   if(type==='automationSubmitChoice')return deliverChoice(id,data,current);
+  const quadratic=type==='automationSubmitQuadratic';
+  const documentId=quadratic?aleksDocuments.get(id):undefined;
+  if(quadratic && (!documentId || !webBridge?.ownsTab(id) || typeof data.value!=='string')) {
+    throw Error('La potencia no corresponde a la actividad vinculada.');
+  }
   if(!nativeTabs.has(id)) {
     if(legacyTests)return send(id,type,data,current);
     throw Error('Los controles de Chrome dejaron de estar autorizados para esta pestaña.');
@@ -82,14 +89,20 @@ async function deliverAnswer(id:number,type:string,data:Record<string,unknown>,c
     const key=payload.length===1?'answer':`field_${i+1}`;
     return payload.find(answer=>answer?.field_key===key)?.value as unknown;
   }) : [payload];
-  const parsed=values.map(value=>typeof value==='string'?parseSupportedAnswer(value):undefined);
+  const parsed=values.map(value=>typeof value==='string'?
+    (quadratic?parseQuadraticAnswer(value):parseSupportedAnswer(value)?.value):undefined);
   if(!ALEKS_ORIGINS.includes(new URL(t.url).origin) || parsed.some(value=>!value))throw Error('Respuesta no admitida por el teclado de Chrome.');
   if(!allowed() || nativeWrites.has(id) || nativePlots.has(id) || choiceWrites.has(id))throw Error('Ya hay otra escritura o el recorrido se detuvo.');
   if(!await chrome.permissions.contains({permissions:['debugger']}))throw Error('Recarga la extensión actualizada y concede el permiso de depuración de Chrome.');
   if(!allowed())throw Error('Escritura cancelada.');
-  const write:NativeWrite={id:crypto.randomUUID(),url:t.url,values:parsed.map(value=>value!.value),index:0,used:false,abort:new AbortController(),current:allowed};
+  const write:NativeWrite={id:crypto.randomUUID(),url:t.url,values:parsed as string[],index:0,used:false,abort:new AbortController(),current:allowed,
+    ...(quadratic?{format:'quadratic',documentId}:{})};
   nativeWrites.set(id,write);
-  try{return await send(id,type,{...data,nativeWriteId:write.id},()=>allowed() && !write.abort.signal.aborted);}
+  try{
+    const result=await send(id,type,{...data,nativeWriteId:write.id},()=>allowed() && !write.abort.signal.aborted,documentId);
+    if(quadratic && !write.checkedForSubmit)throw Error('No se confirmó la autorización de la función.');
+    return result;
+  }
   finally {write.abort.abort();if(nativeWrites.get(id)===write)nativeWrites.delete(id);}
 }
 async function deliverChoice(id:number,data:Record<string,unknown>,current:()=>boolean) {
@@ -198,7 +211,7 @@ async function send(id:number,type:string,data:Record<string,unknown>={},isCurre
     ? chrome.tabs.sendMessage(id,message,{documentId})
     : chrome.tabs.sendMessage(id,message);
   // Read-only handshake before a write: an old adapter must never receive it.
-  if(!simulatorURL(t.url) && ['assistFill','automationReset','automationSubmit','automationNext','drawParabola','automationSubmitParabola','automationSubmitChoice'].includes(type)) {
+  if(!simulatorURL(t.url) && ['assistFill','automationReset','automationSubmit','automationNext','drawParabola','automationSubmitParabola','automationSubmitChoice','automationSubmitQuadratic'].includes(type)) {
     const version=await sendToAdapter({scope:'adapter',type:'writerVersion'}).catch(()=>undefined);
     if(version?.writerVersion!==WRITER_VERSION)throw Error(`La pestaña ALEKS conserva un adaptador antiguo. Recarga ALEKS para cargar la versión ${WRITER_VERSION} y vuelve a leer el ejercicio.`);
     if(!isCurrent())throw Error('Recorrido detenido.');
@@ -401,7 +414,7 @@ async function handleUI(m:Record<string,unknown>,automated=false,isCurrent=()=>t
         // Peticiones cortas: MV3 puede terminar un worker cuyo fetch no recibe
         // respuesta durante 30 s. No mantenemos un fetch abierto a la inferencia.
         // Los motivos de escritura son diagnóstico local, no datos del modelo.
-        const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,response_controls,fixed_unit,...modelContext}=context;
+        const {fill_blockers,can_fill_fraction,can_draw_parabola,can_select_options,choice_diagnostic,response_controls,fixed_unit,can_fill_quadratic,power_control,...modelContext}=context;
         if(!isCurrent() || assistJobs.get(t.id)!==job)throw Error('Consulta cancelada.');
         const started=await api('/assist/jobs','POST',{context:modelContext,...(image?{image}:{})},true);
         if(typeof started?.id!=='string' || !/^[a-f0-9-]{36}$/.test(started.id))throw Error('Identificador de consulta inválido.');
@@ -516,17 +529,32 @@ async function handleContent(m:Record<string,unknown>,sender:chrome.runtime.Mess
     plot.busy=false;
     return true;
   }
-  if(m.type==='nativeType') {
+  if(m.type==='nativeType' || m.type==='nativeQuadraticCheck') {
     const write=nativeWrites.get(t.id);
-    if(!write || write.used || write.index>=write.values.length || (m.fieldIndex??0)!==write.index || m.writeId!==write.id || !nativeTabs.has(t.id) || sender.url!==write.url || t.url!==write.url || !ALEKS_ORIGINS.includes(new URL(t.url).origin))throw Error('No hay una escritura de teclado autorizada para esta pestaña.');
-    write.used=true;
+    const origin=new URL(t.url).origin;
+    if(!write || write.used || m.writeId!==write.id || !nativeTabs.has(t.id) || t.url!==write.url ||
+      !ALEKS_ORIGINS.includes(origin) || (write.documentId
+        ? sender.documentId!==write.documentId || !sender.url || new URL(sender.url).origin!==origin ||
+          (sender.origin!==undefined && sender.origin!==origin) || (sender.documentLifecycle && sender.documentLifecycle!=='active')
+        : sender.url!==write.url))throw Error('No hay una escritura de teclado autorizada para esta pestaña.');
     const check=async()=>{
       write.abort.signal.throwIfAborted();
       await checkNativeTab(t.id,write.url,()=>!write.abort.signal.aborted && nativeWrites.get(t.id)===write && write.current() && nativeTabs.has(t.id));
       write.abort.signal.throwIfAborted();
     };
+    if(m.type==='nativeQuadraticCheck') {
+      if(write.format!=='quadratic' || write.index!==1 || write.checkedForSubmit)throw Error('No se confirmó una escritura de potencia vigente.');
+      write.used=true;
+      try {
+        await check();
+        write.checkedForSubmit=true;
+        return true;
+      } finally {write.used=false;}
+    }
+    if(write.index>=write.values.length || (m.fieldIndex??0)!==write.index)throw Error('No hay un recuadro autorizado para esta tecla.');
+    write.used=true;
     await typeNativeAnswer(t.id,write.values[write.index++],{signal:write.abort.signal,check,
-      guard:async()=>{await send(t.id,'nativeGuard',{writeId:write.id},()=>!write.abort.signal.aborted && write.current());}});
+      guard:async()=>{await send(t.id,'nativeGuard',{writeId:write.id},()=>!write.abort.signal.aborted && write.current(),write.documentId);}},write.format);
     write.used=false;
     return true;
   }

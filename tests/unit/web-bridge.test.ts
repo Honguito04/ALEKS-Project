@@ -106,6 +106,60 @@ it('autoriza el recorrido de la parábola con vista previa y conserva la entrega
     .toMatchObject({ok:false,error:expect.stringContaining('no se repetirá')});
   expect(deps.deliver).toHaveBeenCalledTimes(1);
 });
+
+function useQuadratic({value='x^2+7x+10',power=true}={}) {
+  const observation={...context,
+    statement:'Escribir una función cuadrática f cuyos ceros sean −5 y −2.',
+    fields:[{key:'answer',label:'Función cuadrática'}],can_fill_integer:false,can_fill_fraction:false,
+    can_fill_quadratic:power,power_control:{count:Number(power),visible:Number(power),enabled:Number(power)},
+    fill_blockers:power?[]:['power_control']};
+  vi.mocked(deps.send).mockResolvedValue(observation);
+  const original=fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async(url:string,init?:RequestInit)=>{
+    if(url.includes('/jobs/') && init?.method==='GET')return Response.json({status:'completed',result:{
+      fingerprint:answerContext.fingerprint,model:'',provider:'deterministic',provider_calls:0,verified:true,verification:'quadratic_zeros',
+      proposal:{status:'proposed',answers:[{field_key:'answer',value,unit:''}],explanation:'Cuadrática comprobada.',missing_information:[]}}});
+    return original(url,init);
+  });
+  return observation;
+}
+
+it('entrega una vez la función comprobada mediante el comando cuadrático',async()=>{
+  const observation=useQuadratic();
+  const p=await connect();
+  const start={fingerprint,limits,nativeKeyboard:true};
+  expect(await p.request('start',start)).toMatchObject({ok:false});
+  expect(deps.deliver).not.toHaveBeenCalled();
+  const preview=await p.request('preview');
+  expect(preview.ok,preview.error).toBe(true);
+  expect(answerContext).not.toHaveProperty('power_control');
+  expect(answerContext).not.toHaveProperty('can_fill_quadratic');
+  expect(await p.request('start',{...start,proposalId:preview.value.proposal.id})).toMatchObject({ok:true});
+  await vi.waitFor(()=>expect(p.replies.some(reply=>reply.value?.automation?.phase==='COMPLETADO' &&
+    reply.value.automation.accepted===1)).toBe(true));
+  expect(deps.deliver).toHaveBeenCalledExactlyOnceWith(7,'automationSubmitQuadratic',
+    {fingerprint,value:'x^2+7x+10',runId:expect.any(String)},expect.any(Function));
+
+  const changed='b'.repeat(64);
+  vi.mocked(deps.send).mockResolvedValue({...observation,fingerprint:changed,power_control:{count:2,visible:1,enabled:1}});
+  await p.request('read');
+  const repeat=await p.request('preview');
+  expect(repeat.ok,repeat.error).toBe(true);
+  expect(await p.request('start',{...start,fingerprint:changed,proposalId:repeat.value.proposal.id}))
+    .toMatchObject({ok:false,error:expect.stringContaining('no se repetirá')});
+  expect(deps.deliver).toHaveBeenCalledTimes(1);
+});
+
+it.each([{power:false},{value:'x^2+7x+11'}])('impide la entrega cuadrática ante %j',async observation=>{
+  useQuadratic(observation);
+  const p=await connect();
+  const preview=await p.request('preview');
+  expect(preview.ok,preview.error).toBe(true);
+  const start=await p.request('start',{fingerprint,limits,nativeKeyboard:true,proposalId:preview.value.proposal.id});
+  expect(start).toMatchObject({ok:false});
+  expect(deps.deliver).not.toHaveBeenCalled();
+});
+
 it('duplica el mismo comando sin duplicar consulta ni entrega y rechaza reutilizar ID',async()=>{
   const p=await connect();const id=crypto.randomUUID();
   const first=await p.request('start',{fingerprint,limits,nativeKeyboard:true},id);
