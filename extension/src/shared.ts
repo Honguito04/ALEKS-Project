@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { visualToolCatalog } from './aleks-tool-catalog';
 import { palettePlanSchema,paletteSchema } from './palette-plan';
 import { fixedUnits,type FixedUnit } from './answer-units';
 export const BACKEND = 'http://127.0.0.1:8000';
@@ -94,13 +95,13 @@ export const assistContextSchema=z.object({
   ? context.fields.length===1 && context.fields[0].key==='answer' && !context.can_fill_integer && !context.can_fill_fraction && !context.can_draw_parabola
   : context.can_select_options!==true);
 export type AssistContext=z.infer<typeof assistContextSchema>;
-const visualTools=z.enum(['fraction','exponent','cm','cm2','cm3','pencil','curve']);
+const visualTools=z.enum(Object.keys(visualToolCatalog));
 export const visualObservationSchema=z.object({
   status:z.enum(['recognized','uncertain']),
   family:z.enum(['numeric','quadratic','choice','graph','unsupported','unknown']),
   field_count:z.number().int().min(0).max(MAX_ASSIST_FIELDS),
   option_count:z.number().int().min(0).max(12),
-  tools:z.array(visualTools).max(visualTools.options.length)
+  tools:z.array(visualTools).max(32)
     .refine(tools=>new Set(tools).size===tools.length),
   guidance:z.array(z.string().trim().min(1).max(200)).min(1).max(8).optional(),
   plan:palettePlanSchema.optional(),

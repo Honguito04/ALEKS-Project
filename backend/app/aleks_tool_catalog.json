@@ -1,0 +1,292 @@
+{
+  "fraction": {
+    "label": "Fracción",
+    "symbol": "□/□",
+    "hint": "Dos recuadros apilados con una barra entre ellos. Abre posiciones para numerador y denominador."
+  },
+  "exponent": {
+    "label": "Exponente",
+    "symbol": "□ⁿ",
+    "hint": "Recuadro pequeño elevado junto a la base. Coloca el exponente arriba a la derecha."
+  },
+  "cm": {
+    "label": "Centímetros",
+    "symbol": "cm",
+    "hint": "Unidad lineal seleccionable. Una etiqueta cm fija junto al recuadro no es un botón."
+  },
+  "cm2": {
+    "label": "Centímetros cuadrados",
+    "symbol": "cm²",
+    "hint": "Unidad de área con 2 elevado. Distingue un botón seleccionable de una unidad ya impresa."
+  },
+  "cm3": {
+    "label": "Centímetros cúbicos",
+    "symbol": "cm³",
+    "hint": "Unidad de volumen con 3 elevado. Distingue un botón seleccionable de una unidad ya impresa."
+  },
+  "pencil": {
+    "label": "Lápiz para puntos",
+    "symbol": "✎",
+    "hint": "Pencil. Selecciona el lápiz y pulsa la ubicación del punto sobre la cuadrícula o recta numérica."
+  },
+  "curve": {
+    "label": "Trazar función",
+    "symbol": "Curva con ×",
+    "hint": "Graph-a-function. Icono de una curva que une varias marcas en forma de ×. Traza según los puntos colocados y el ejercicio."
+  },
+  "square_root": {
+    "label": "Raíz cuadrada",
+    "symbol": "√□",
+    "hint": "Radical con espacio bajo la barra. La herramienta abre un recuadro para el radicando."
+  },
+  "mixed_number": {
+    "label": "Número mixto",
+    "symbol": "□ □/□",
+    "hint": "Recuadro del entero junto a los dos de la fracción. Rellena entero, numerador y denominador."
+  },
+  "repeating_decimal": {
+    "label": "Decimal periódico",
+    "symbol": "□̅",
+    "hint": "Barra encima de un recuadro o grupo de cifras. Marca únicamente las cifras que se repiten."
+  },
+  "list_separator": {
+    "label": "Lista de expresiones",
+    "symbol": "□, □, …",
+    "hint": "Coma entre recuadros. Separa las respuestas cuando el enunciado pide una lista."
+  },
+  "multiply": {
+    "label": "Multiplicación",
+    "symbol": "×",
+    "hint": "Cruz diagonal entre dos expresiones. Es el operador de multiplicación del editor."
+  },
+  "percent": {
+    "label": "Porcentaje",
+    "symbol": "%",
+    "hint": "Inserta el signo de porcentaje después del valor."
+  },
+  "pi": {
+    "label": "Pi",
+    "symbol": "π",
+    "hint": "Letra griega pi. Inserta la constante si π aparece como botón en la barra de respuesta."
+  },
+  "absolute_value": {
+    "label": "Valor absoluto",
+    "symbol": "|□|",
+    "hint": "Dos barras verticales que encierran un recuadro. La expresión se escribe entre las barras."
+  },
+  "equal": {
+    "label": "Igual",
+    "symbol": "=",
+    "hint": "Dos líneas horizontales. Relaciona los dos miembros de una igualdad."
+  },
+  "not_equal": {
+    "label": "Distinto de",
+    "symbol": "≠",
+    "hint": "Igual tachado con una línea diagonal. Relaciona dos expresiones de valor distinto."
+  },
+  "greater_than": {
+    "label": "Mayor que",
+    "symbol": ">",
+    "hint": "Punta hacia la derecha sin subrayado. Comparación estricta mayor que."
+  },
+  "less_than": {
+    "label": "Menor que",
+    "symbol": "<",
+    "hint": "Punta hacia la izquierda sin subrayado. Comparación estricta menor que."
+  },
+  "greater_equal": {
+    "label": "Mayor o igual que",
+    "symbol": "≥",
+    "hint": "Signo mayor que con una línea debajo. Incluye la igualdad."
+  },
+  "less_equal": {
+    "label": "Menor o igual que",
+    "symbol": "≤",
+    "hint": "Signo menor que con una línea debajo. Incluye la igualdad."
+  },
+  "logical_and": {
+    "label": "Conjunción",
+    "symbol": "AND",
+    "hint": "Botón AND, o su equivalente en el idioma del editor. Ambas condiciones deben cumplirse."
+  },
+  "logical_or": {
+    "label": "Disyunción",
+    "symbol": "OR",
+    "hint": "Botón OR, o su equivalente en el idioma del editor. Basta con que se cumpla una condición."
+  },
+  "subscript": {
+    "label": "Subíndice",
+    "symbol": "□ₙ",
+    "hint": "Recuadro pequeño abajo a la derecha. Sirve, entre otros usos, para indicar cantidades en fórmulas químicas."
+  },
+  "matrix": {
+    "label": "Matriz",
+    "symbol": "2×2 · 2×3",
+    "hint": "El icono de dimensiones abre una cuadrícula de casillas. Selecciona el tamaño pedido y rellena cada posición."
+  },
+  "set_braces": {
+    "label": "Llaves de conjunto",
+    "symbol": "{□}",
+    "hint": "Llaves alrededor de elementos o de una condición de pertenencia. Lee qué notación pide el ejercicio."
+  },
+  "set_membership": {
+    "label": "Pertenencia a conjunto",
+    "symbol": "∈",
+    "hint": "Símbolo parecido a una e redondeada. Une un elemento con el conjunto al que pertenece."
+  },
+  "number_sets": {
+    "label": "Conjuntos numéricos",
+    "symbol": "ℝ · ℤ",
+    "hint": "Letras de doble trazo para conjuntos como reales y enteros. Distingue cada letra según lo visible."
+  },
+  "open_endpoint": {
+    "label": "Extremo abierto",
+    "symbol": "○",
+    "hint": "Círculo vacío en la recta numérica. Marca un extremo excluido en la ubicación indicada."
+  },
+  "closed_endpoint": {
+    "label": "Extremo cerrado",
+    "symbol": "●",
+    "hint": "Círculo lleno en la recta numérica. Marca un extremo incluido en la ubicación indicada."
+  },
+  "region_fill": {
+    "label": "Rellenar región",
+    "symbol": "Región sombreada",
+    "hint": "Region. En el plano rellena el lado indicado tras dibujar los límites. En la recta elige el tramo o rayo definido por los extremos."
+  },
+  "eraser": {
+    "label": "Borrador de gráfica",
+    "symbol": "Goma",
+    "hint": "Eraser. Selecciona la goma y pulsa la parte concreta de la construcción que quieres quitar."
+  },
+  "straightedge": {
+    "label": "Regla de trazado",
+    "symbol": "Regla",
+    "hint": "Straightedge. En la variante con regla, alinéala en dos puntos y traza con el lápiz."
+  },
+  "dotted_boundary": {
+    "label": "Límite discontinuo",
+    "symbol": "┄┄┄",
+    "hint": "En desigualdades del plano convierte el límite existente en discontinuo. Confirma la herramienta por el contexto."
+  },
+  "ordered_pair": {
+    "label": "Par ordenado",
+    "symbol": "(□, □)",
+    "hint": "Dos casillas entre paréntesis separadas por coma. Introduce las coordenadas x e y."
+  },
+  "place_coordinates": {
+    "label": "Colocar punto por coordenadas",
+    "symbol": "Ejes con ×",
+    "hint": "Pequeño plano con un punto marcado. Coloca directamente el punto después de introducir su par ordenado."
+  },
+  "axis_guide_x": {
+    "label": "Guía vertical de coordenada x",
+    "symbol": "┆",
+    "hint": "Línea vertical discontinua usada como guía de x. Distingue guía de asíntota por el contexto y la etiqueta."
+  },
+  "axis_guide_y": {
+    "label": "Guía horizontal de coordenada y",
+    "symbol": "┄",
+    "hint": "Línea horizontal discontinua usada como guía de y o de altura de barras. Distingue guía de asíntota."
+  },
+  "asymptote": {
+    "label": "Asíntota",
+    "symbol": "Línea discontinua",
+    "hint": "Puede ser horizontal, vertical o diagonal. Busca la etiqueta o un enunciado que pida la asíntota en lugar de inferirla solo por el trazo."
+  },
+  "conic": {
+    "label": "Herramienta de cónica",
+    "symbol": "Arco de cónica",
+    "hint": "El icono depende de la figura pedida. En la versión documentada se marca primero el centro o vértice y luego los puntos que definen la forma."
+  },
+  "graph_translation": {
+    "label": "Trasladar gráfica",
+    "symbol": "Gráfica móvil",
+    "hint": "El ejercicio ofrece una gráfica base que se mueve para corresponder a la ecuación nueva. Identifica el control real del ejercicio."
+  },
+  "histogram_add_bar": {
+    "label": "Agregar barra",
+    "symbol": "+",
+    "hint": "Signo más en la barra del histograma. Agrega una barra al gráfico."
+  },
+  "histogram_remove_bar": {
+    "label": "Quitar barra",
+    "symbol": "−",
+    "hint": "Signo menos en la barra del histograma. Quita una barra del gráfico."
+  },
+  "histogram_resize_bar": {
+    "label": "Ajustar altura de barra",
+    "symbol": "Borde superior",
+    "hint": "Arrastra el borde superior de la barra a la altura pedida. Una guía horizontal puede asistir con alturas no enteras."
+  },
+  "dot_plot": {
+    "label": "Diagrama de puntos",
+    "symbol": "Puntos sobre un eje",
+    "hint": "Dot plot. Los puntos apilados sobre un valor representan su frecuencia. Distingue este editor de una cuadrícula cartesiana."
+  },
+  "double_number_line": {
+    "label": "Recta numérica doble",
+    "symbol": "Dos escalas paralelas",
+    "hint": "Double number line. Dos rectas alineadas representan pares de cantidades proporcionales."
+  },
+  "calculator": {
+    "label": "Calculadora",
+    "symbol": "Teclado numérico",
+    "hint": "Abre la calculadora cuando el ejercicio la habilita. La calculadora es un apoyo y su pantalla no es el recuadro de respuesta."
+  },
+  "zoom_in": {
+    "label": "Acercar gráfica",
+    "symbol": "Lupa con +",
+    "hint": "Amplía la vista de la cuadrícula. Conserva los objetos dibujados."
+  },
+  "zoom_out": {
+    "label": "Alejar gráfica",
+    "symbol": "Lupa con −",
+    "hint": "Aleja la vista de la cuadrícula. Conserva los objetos dibujados."
+  },
+  "pan": {
+    "label": "Desplazar vista",
+    "symbol": "Flechas en cruz",
+    "hint": "Mueve la vista de la cuadrícula. Distingue este control de arrastrar un objeto del ejercicio."
+  },
+  "reset_view": {
+    "label": "Restablecer vista",
+    "symbol": "Casa",
+    "hint": "Vuelve a la vista inicial de la cuadrícula. Busca el icono junto a los controles de zoom y desplazamiento."
+  },
+  "undo": {
+    "label": "Deshacer",
+    "symbol": "↶",
+    "hint": "Undo. Flecha curva de retroceso que revierte la última acción. Es un control de edición."
+  },
+  "clear": {
+    "label": "Reiniciar respuesta",
+    "symbol": "× / Clear",
+    "hint": "Clear o Start Over en la barra de respuesta. Vacía la respuesta actual. Una × fuera de esa barra puede cerrar un panel."
+  },
+  "help": {
+    "label": "Ayuda del editor",
+    "symbol": "?",
+    "hint": "Help. Abre los temas del tutorial que explican las herramientas del editor."
+  },
+  "scientific_notation": {
+    "label": "Notación científica",
+    "symbol": "□ × 10ⁿ",
+    "hint": "Plantilla o etiqueta para ingresar un coeficiente y una potencia de 10. Verifica que corresponda a notación científica."
+  },
+  "chemical_equation": {
+    "label": "Editor de ecuación química",
+    "symbol": "Reactivos → productos",
+    "hint": "Separa reactivos y productos con la flecha de reacción. El editor puede mostrar casillas de coeficientes, fórmulas y estados."
+  },
+  "nuclear_symbol": {
+    "label": "Símbolo nuclear",
+    "symbol": "ᴬ₍Z₎X",
+    "hint": "Plantilla para el elemento y los números de masa y atómico a su izquierda. Comprueba los campos antes de guiar al estudiante."
+  },
+  "tape_diagram": {
+    "label": "Diagrama de barras para razones",
+    "symbol": "Barras segmentadas",
+    "hint": "Tape diagram. Representa partes de una razón mediante tiras divididas. Identifica los controles disponibles por el ejercicio."
+  }
+}

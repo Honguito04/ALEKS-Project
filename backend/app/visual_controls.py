@@ -1,6 +1,9 @@
 """Descripción acotada de los controles visibles de un ejercicio."""
+import json
 import re
 import unicodedata
+from enum import StrEnum
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import Field, ValidationError, field_validator, model_validator
@@ -9,6 +12,9 @@ from .models import Strict
 
 
 ToolKey = Annotated[str, Field(pattern=r"^tool_(?:[1-9]|1[0-6])$")]
+
+TOOL_CATALOG = json.loads(Path(__file__).with_name("aleks_tool_catalog.json").read_text(encoding="utf-8"))
+VisualTool = StrEnum("VisualTool", {key.upper(): key for key in TOOL_CATALOG})
 
 
 class PaletteTool(Strict):
@@ -48,7 +54,7 @@ class VisualControls(Strict):
     family: Literal["numeric", "quadratic", "choice", "graph", "unsupported", "unknown"]
     field_count: int = Field(strict=True, ge=0, le=12)
     option_count: int = Field(strict=True, ge=0, le=12)
-    tools: list[Literal["fraction", "exponent", "cm", "cm2", "cm3", "pencil", "curve"]] = Field(max_length=7)
+    tools: list[VisualTool] = Field(max_length=32)
     guidance: list[Annotated[str, Field(min_length=1, max_length=200)]] | None = Field(default=None, min_length=1, max_length=8)
     plan: list[PressTool | EnterDigits] | None = Field(default=None, min_length=1, max_length=12)
 

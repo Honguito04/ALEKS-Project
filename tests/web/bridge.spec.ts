@@ -1,4 +1,5 @@
 import { WRITER_VERSION } from '../../extension/src/writer-version';
+import { visualToolCatalog } from '../../extension/src/aleks-tool-catalog';
 /** UI real con cuentas/backend reales y puerto Chrome simulado.
  * No carga la extensión ni opera una cuenta ALEKS autenticada. */
 import { test, expect, type Page, type Route } from '@playwright/test';
@@ -60,6 +61,7 @@ async function prepare(page: Page, options:{version?:string;legacy?:boolean;fiel
         : graph ? { status:'recognized', family:'graph', field_count:0, option_count:0, tools:['pencil','curve'] }
         : quadratic ? { status:'recognized', family:'quadratic', field_count:1, option_count:0, tools:['exponent'] }
         : toolPlan ? { status:'recognized', family:'unsupported', field_count:0, option_count:0, tools:[] }
+        : blocked && !events ? { status:'recognized', family:'unsupported', field_count:0, option_count:0, tools:['matrix'] }
         : blocked ? { status:'uncertain', family:'unknown', field_count:0, option_count:0, tools:[] }
         : { status:'recognized', family:'numeric', field_count:fields, option_count:0, tools:decimal?['cm2']:[] };
       return { ...proposal, result:{ ...proposal.result, visual:{
@@ -184,7 +186,7 @@ for (const blocked of [false, true]) {
   });
 }
 
-test('leer con capturas autorizadas prepara la propuesta con una sola orden', async ({ page }) => {
+test('leer con capturas prepara una propuesta y reconoce la matriz aunque falte un editor compatible', async ({ page }) => {
   await prepare(page, { blocked:true });
   await page.getByLabel('Pestaña ALEKS que autorizas').selectOption('7');
   await page.getByRole('button', { name:'Vincular pestaña', exact:true }).click();
@@ -198,9 +200,16 @@ test('leer con capturas autorizadas prepara la propuesta con una sola orden', as
   expect((await commands()).filter(command => command.includeImage)).toHaveLength(0);
   await page.getByRole('button', { name:'Leer actividad ALEKS' }).click();
   await expect(page.getByText('tablas o cuadrículas (1) · elementos arrastrables (3)')).toBeVisible();
-  await expect(page.getByText('La captura no permite confirmar el formato de respuesta.')).toBeVisible();
+  const {label,symbol,hint}=visualToolCatalog.matrix;
+  const tools=page.locator('.bridge-diagnostics > div').filter({hasText:'Herramientas identificadas en la captura'}).locator('dd');
+  const summary=tools.locator('summary');
+  await expect(summary).toContainText(label);
+  await expect(summary).toContainText(symbol);
+  await expect(tools.getByText(hint,{exact:false})).not.toBeVisible();
+  await summary.press('Enter');
+  await expect(tools.getByText(hint,{exact:false})).toBeVisible();
   await expect(page.getByText('Propuesta simulada para probar la interfaz del puente.')).toBeVisible();
-  await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo escribir/ }), /recuadro/);
+  await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo escribir/ }), /Gemini identificó herramientas.*requiere un editor/);
   expect((await commands()).filter(command => command.command==='read')).toMatchObject([{includeImage:true}]);
   expect((await commands()).filter(command => command.command==='preview')).toHaveLength(0);
 });
@@ -262,7 +271,9 @@ test('una captura que no coincide con el editor solo deja la propuesta para revi
   await page.getByRole('checkbox', { name:'Usar capturas automáticas de ALEKS' }).check();
   await page.getByRole('button', { name:'Leer actividad ALEKS' }).click();
   await expect(page.getByText('Cuadrícula para graficar', { exact:true })).toBeVisible();
-  await expect(page.getByText('Lápiz · Trazar función', { exact:true })).toBeVisible();
+  const tools=page.locator('.bridge-diagnostics > div').filter({hasText:'Herramientas identificadas en la captura'}).locator('dd');
+  await expect(tools).toContainText(visualToolCatalog.pencil.label);
+  await expect(tools).toContainText(visualToolCatalog.curve.label);
   await page.getByLabel('Usar teclado de Chrome en la pestaña vinculada').check();
   await expectStartDiagnosis(page, page.getByRole('checkbox', { name:/Autorizo escribir/ }), /captura|imagen/i);
 });

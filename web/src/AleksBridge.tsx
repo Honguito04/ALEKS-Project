@@ -11,6 +11,7 @@ import { choiceAvailable, proposedChoiceKeys, selectedChoiceKeys } from '../../e
 import { provedQuadratic } from '../../extension/src/quadratic-answer';
 import { visualAutomationBlocker } from '../../extension/src/aleks-visual';
 import { applicablePalettePlan } from '../../extension/src/palette-plan';
+import { visualToolCatalog } from '../../extension/src/aleks-tool-catalog';
 import './bridge.css';
 
 const EXTENSION_ID = 'fjjgjakbpjhhegekcjogilmfheaicjge';
@@ -24,9 +25,6 @@ type Visual = NonNullable<AssistView['result']['visual']>;
 const visualFamilies: Record<Visual['family'], string> = {
   numeric: 'Recuadros numéricos', quadratic: 'Expresión cuadrática', choice: 'Opciones de respuesta',
   graph: 'Cuadrícula para graficar', unsupported: 'Otro formato de respuesta', unknown: 'Sin confirmar'
-};
-const visualTools: Record<Visual['tools'][number], string> = {
-  fraction: 'Fracción', exponent: 'Exponente', cm: 'cm', cm2: 'cm²', cm3: 'cm³', pencil: 'Lápiz', curve: 'Trazar función'
 };
 type Tab = { id: number; title: string; active?: boolean };
 type Snapshot = { connected: boolean; writerVersion?: string; tab?: Tab; context?: AssistContext; proposal?: AssistView;
@@ -332,7 +330,15 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
             {visual.field_count > 0 && <div><dt>Recuadros visibles</dt><dd>{visual.field_count}</dd></div>}
             {visual.option_count > 0 && <div><dt>Opciones visibles</dt><dd>{visual.option_count}</dd></div>}
           </>}
-          {visual.tools.length > 0 && <div><dt>Herramientas visibles</dt><dd>{visual.tools.map(tool => visualTools[tool]).join(' · ')}</dd></div>}
+          {visual.tools.length > 0 && <div><dt>Herramientas identificadas en la captura</dt><dd>
+            <details>
+              <summary>{visual.tools.map((tool, index) => {
+                const { label, symbol } = visualToolCatalog[tool];
+                return <span key={tool}>{index > 0 && ' · '}{symbol !== label && <span aria-hidden="true">{symbol} </span>}{label}</span>;
+              })}</summary>
+              <ul>{visual.tools.map(tool => <li key={tool}><strong>{visualToolCatalog[tool].label}.</strong> {visualToolCatalog[tool].hint}</li>)}</ul>
+            </details>
+          </dd></div>}
         </dl>
       </div>}
       {proposal && <div className="bridge-proposal"><p className={`verification-tag ${proposal.result.verified ? 'verified' : 'unverified'}`}>{proposal.result.verified ? 'Resultado comprobado' : 'Propuesta de IA sin verificar'}</p>

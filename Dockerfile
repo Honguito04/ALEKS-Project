@@ -8,6 +8,7 @@ RUN --mount=type=secret,id=proxy_ca \
 COPY web ./web
 COPY extension/src ./extension/src
 COPY extension/public/icons ./extension/public/icons
+COPY backend/app/aleks_tool_catalog.json ./backend/app/aleks_tool_catalog.json
 COPY vite.web.config.ts ./
 RUN npx vite build --config vite.web.config.ts
 

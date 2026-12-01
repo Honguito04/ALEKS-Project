@@ -467,9 +467,10 @@ it('automatiza las opciones de la pestaña cuando coincide su cantidad con la ca
     {fingerprint,keys:['option_1','option_3'],runId:expect.any(String)},expect.any(Function)));
 });
 
-it('contabiliza la observación del exponente y conserva la solución exacta de la cuadrática',async()=>{
+it.each<{tools:VisualObservation['tools']}>([{tools:['exponent']},{tools:[]}])(
+  'conserva la solución exacta de la cuadrática con los iconos reportados %j',async ({tools})=>{
   useQuadratic();
-  const visual:VisualObservation={...numericObservation,family:'quadratic',tools:['exponent']};
+  const visual:VisualObservation={...numericObservation,family:'quadratic',tools};
   useVisual(visual,1);
   const p=await connect();
   const read=await p.request('read',{includeImage:true});
@@ -483,16 +484,29 @@ it('contabiliza la observación del exponente y conserva la solución exacta de 
     {fingerprint,value:'x^2+7x+10',runId:expect.any(String)},expect.any(Function)));
 });
 
-it('bloquea el dibujo manual y automático cuando la captura no reconoce la curva',async()=>{
+it.each(['draw','start'] as const)('reconoce la curva desde la cuadrícula de ALEKS al ejecutar %s',async command=>{
   useCheckedParabola();
+  if(command==='draw')vi.mocked(deps.deliver).mockResolvedValue({drawn:true});
   useVisual({...numericObservation,family:'graph',field_count:0,tools:['pencil']},1);
   const p=await connect();
   const read=await p.request('read',{includeImage:true});
   expect(read.ok,read.error).toBe(true);
   const proposalId=read.value.proposal.id;
-  expect(await p.request('draw',{proposalId})).toMatchObject({ok:false});
-  expect(await p.request('start',{fingerprint,limits,nativeKeyboard:true,includeImage:true,proposalId}))
-    .toMatchObject({ok:false});
+  const data=command==='draw'?{proposalId}:{fingerprint,limits,nativeKeyboard:true,includeImage:true,proposalId};
+  expect(await p.request(command,data)).toMatchObject({ok:true});
+  await vi.waitFor(()=>expect(deps.deliver).toHaveBeenCalledExactlyOnceWith(7,
+    command==='draw'?'drawParabola':'automationSubmitParabola',
+    expect.objectContaining({fingerprint,points:[[-5,1],[-7,5],[-6,2],[-4,2],[-3,5]]}),expect.any(Function)));
+});
+
+it('conserva el bloqueo por icono omitido si ALEKS tampoco confirma el exponente',async()=>{
+  useQuadratic({power:false});
+  useVisual({...numericObservation,family:'quadratic',tools:[]},1);
+  const p=await connect();
+  const read=await p.request('read',{includeImage:true});
+  expect(read.ok,read.error).toBe(true);
+  expect(await p.request('start',{fingerprint,limits,nativeKeyboard:true,includeImage:true,proposalId:read.value.proposal.id}))
+    .toMatchObject({ok:false,error:expect.stringContaining('exponente')});
   expect(deps.deliver).not.toHaveBeenCalled();
 });
 

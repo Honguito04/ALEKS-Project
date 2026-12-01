@@ -240,6 +240,24 @@ def test_readable_exercise_can_recognize_tools_and_answer_in_one_call(web_client
     assert IMAGE not in json.dumps(body)
 
 
+def test_visual_catalog_describes_documented_symbols_and_keeps_guidance(web_client, gemini):
+    calls, outputs = gemini
+    recognition = {"status": "recognized", "family": "unsupported", "field_count": 0, "option_count": 0,
+                   "tools": ["square_root", "absolute_value", "matrix"],
+                   "guidance": ["Elige la plantilla de raíz y escribe el radicando."]}
+    outputs.append({**PROPOSAL, "answers": [{"field_key": "answer", "value": "√2", "unit": ""}], "visual": recognition})
+    account = register(web_client)
+    job = completed(web_client, create(web_client, account, image=IMAGE, recognize_controls=True))
+    assert job["result"]["visual"] == recognition
+    assert job["provider_calls"] == 1 and len(calls) == 1
+    request = json.loads(calls[0].content)
+    instructions = request["systemInstruction"]["parts"][0]["text"]
+    assert "square_root | Raíz cuadrada | √" in instructions
+    assert "place_coordinates" in instructions and "dotted_boundary" in instructions
+    enum = request["generationConfig"]["responseJsonSchema"]["$defs"]["VisualTool"]["enum"]
+    assert all(tool in enum for tool in recognition["tools"])
+
+
 @pytest.mark.parametrize("tool", ["tool_1", "tool_2"])
 def test_palette_guidance_is_preserved_but_requires_an_observed_tool_to_expose_plan(web_client, gemini, tool):
     calls, outputs = gemini
