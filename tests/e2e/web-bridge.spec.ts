@@ -23,19 +23,34 @@ const command=(page:Page,name:string,data:Record<string,unknown>={},id?:string)=
 const metrics=(page:Page)=>page.evaluate(()=>window.webBridgeTest.metrics);
 const limits={maxExercises:2,maxMinutes:1,maxAICalls:4};
 
-test('puerto simulado → worker real → lectura, escritura, Correcta y siguiente en DOM real',async({page})=>{
+test('captura tres ejercicios de Chromium, escribe, comprueba y se detiene en el máximo',async({page})=>{
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   const context=await openBridge(page);
   expect(context.statement).toContain('4 nadadores');
-  const response=await command(page,'start',{fingerprint:context.fingerprint,limits,nativeKeyboard:true});
+  const session=await page.context().newCDPSession(page);
+  const captures:string[]=[];
+  await page.exposeFunction('takeAleksScreenshot',async(tabId:number,method:string,params:{format:'jpeg';quality:number;fromSurface:boolean;captureBeyondViewport:boolean})=>{
+    expect(tabId).toBe(7);expect(method).toBe('Page.captureScreenshot');
+    const result=await session.send('Page.captureScreenshot',params);
+    captures.push('data:image/jpeg;base64,'+result.data);
+    return result;
+  });
+  const read=await command(page,'read',{includeImage:true});
+  expect(read).toMatchObject({ok:true,value:{proposal:{result:{visual:{status:'recognized',family:'numeric'}}}}});
+  const response=await command(page,'start',{fingerprint:context.fingerprint,limits:{...limits,maxExercises:3,maxAICalls:2},
+    nativeKeyboard:true,includeImage:true,proposalId:read.value.proposal.id});
   expect(response.ok).toBe(true);
   await expect.poll(async()=>{
     const status=await command(page,'status');return status.value.automation?.phase;
   },{timeout:15000}).toBe('COMPLETADO');
   const status=await command(page,'status');
-  expect(status.value.automation).toMatchObject({accepted:2,aiCalls:2,active:false});
-  expect(await metrics(page)).toMatchObject({writes:2,submits:2,nexts:1,creates:2});
-  await expect(page.locator('.ansed_tree')).toHaveText('20');
+  expect(status.value.automation).toMatchObject({accepted:3,aiCalls:2,active:false});
+  expect(await metrics(page)).toMatchObject({writes:3,submits:3,nexts:2,creates:3,submittedValues:[['12'],['20'],['30']]});
+  expect(new Set(captures).size).toBe(3);
+  const uploads=await page.evaluate(()=>window.webBridgeTest.visualUploads) as {image:string;budget?:number}[];
+  expect(uploads.map(upload=>upload.image)).toEqual(captures);
+  expect(uploads.map(upload=>upload.budget)).toEqual([undefined,2,1]);
+  await expect(page.locator('.ansed_tree')).toHaveText('30');
   expect(errors).toEqual([]);
 });
 

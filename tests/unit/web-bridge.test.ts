@@ -417,26 +417,29 @@ it('solo captura con consentimiento y reutiliza la vista previa visual al inicia
   expect(capture).toHaveBeenCalledTimes(1);
 });
 
-it('lee nuevamente con captura al confirmar el avance autorizado del recorrido visual',async()=>{
+it('captura cada ejercicio y llega al máximo autorizado usando la última llamada disponible',async()=>{
   useVisual();
-  const nextFingerprint='b'.repeat(64);
-  let advanced=false;
+  const fingerprints=[fingerprint,'b'.repeat(64),'c'.repeat(64)];
+  let exercise=0;
   vi.mocked(deps.send).mockImplementation(async(_id,type)=>{
-    if(type==='automationNext')advanced=true;
-    return type==='assistContext'?{...context,fingerprint:advanced?nextFingerprint:fingerprint}:{};
+    if(type==='automationNext')exercise++;
+    return type==='assistContext'?{...context,fingerprint:fingerprints[exercise]}:{};
   });
   const p=await connect();
   const read=await p.request('read',{includeImage:true});
   expect(read.ok,read.error).toBe(true);
-  expect((await p.request('start',{fingerprint,limits:{...limits,maxExercises:2},
+  expect((await p.request('start',{fingerprint,limits:{...limits,maxExercises:3,maxAICalls:2},
     nativeKeyboard:true,includeImage:true,proposalId:read.value.proposal.id})).ok).toBe(true);
-  await vi.waitFor(()=>expect(p.replies.some(reply=>reply.value?.automation?.accepted===2)).toBe(true));
-  expect(deps.send).toHaveBeenCalledWith(7,'automationNext',expect.anything(),expect.any(Function));
-  expect(capture).toHaveBeenCalledTimes(2);
-  expect(capture.mock.calls.map(([id])=>id)).toEqual([7,7]);
+  await vi.waitFor(()=>expect(p.replies.some(reply=>reply.value?.automation?.phase==='COMPLETADO' &&
+    reply.value.automation.accepted===3 && reply.value.automation.aiCalls===2)).toBe(true));
+  expect(vi.mocked(deps.send).mock.calls.filter(([,type])=>type==='automationNext')).toHaveLength(2);
+  expect(capture.mock.calls.map(([id])=>id)).toEqual([7,7,7]);
   expect(deps.focus).toHaveBeenCalledTimes(2);
-  expect(posted).toBe(2);
-  expect(vi.mocked(deps.deliver).mock.calls.map(([, ,payload])=>payload.fingerprint)).toEqual([fingerprint,nextFingerprint]);
+  const uploads=fetcher.mock.calls.filter(([url,init])=>url.endsWith('/jobs') && init?.method==='POST')
+    .map(([,init])=>JSON.parse(String(init?.body)));
+  expect(uploads).toMatchObject(fingerprints.map(fingerprint=>({context:{fingerprint},image,recognize_controls:true})));
+  expect(uploads.map(upload=>upload.max_provider_calls)).toEqual([undefined,2,1]);
+  expect(vi.mocked(deps.deliver).mock.calls.map(([, ,payload])=>payload.fingerprint)).toEqual(fingerprints);
 });
 
 it.each<VisualObservation>([

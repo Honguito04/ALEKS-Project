@@ -1,9 +1,11 @@
 """Provider transport is mocked; these tests do not call a live Gemini model."""
 import asyncio
+import base64
 import json
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
 import pytest
@@ -399,6 +401,43 @@ def test_visual_requires_arithmetic_and_second_review_but_is_not_verified(web_cl
     assert all(json.loads(call.content)["contents"][0]["parts"][1]["inlineData"]["data"] == IMAGE.split(",")[1] for call in calls)
 
 
+def test_visual_capture_sends_jpeg_and_returns_controls_and_solution(web_client, gemini):
+    # The dimensions appear only in the synthetic exercise screenshot.
+    screenshot = Path(__file__).with_name("fixtures") / "aleks-area-screenshot.jpg"
+    image_data = base64.b64encode(screenshot.read_bytes()).decode("ascii")
+    context = {**CONTEXT, "statement": "Calcula el área de la región sombreada. Selecciona la unidad.",
+               "fields": [{"key": "answer", "label": "Área"}], "diagram_required": True}
+    controls = {**NUMERIC_CONTROLS, "tools": ["cm", "cm2", "cm3"],
+                "guidance": ["Elige centímetros cuadrados para expresar el área."]}
+    answers = [{"field_key": "answer", "value": "18", "unit": "cm^2"}]
+    draft = {**VISUAL, "answers": answers, "visual": controls,
+             "explanation": "Multiplica la base por la altura.",
+             "observations": ["Base del rectángulo sombreado: 6 cm", "Altura del rectángulo sombreado: 3 cm"],
+             "calculations": [{"field_key": "answer", "expression": "6*3", "decimal_places": None}]}
+    calls, outputs = gemini
+    outputs.extend([draft, {"status": "consistent", "issues": [], "missing_information": []}])
+    account = register(web_client)
+    job = completed(web_client, create(web_client, account, context=context,
+                                       image="data:image/jpeg;base64," + image_data, recognize_controls=True))
+
+    assert job["status"] == "completed"
+    result = job["result"]
+    assert result["visual"] == controls
+    assert result["proposal"]["answers"] == answers
+    assert "6*3 = 18 cm^2" in result["proposal"]["explanation"]
+    assert result["verified"] is False and result["provider_calls"] == len(calls) == 2
+    assert image_data not in json.dumps(job)
+
+    first, second = (json.loads(call.content)["contents"][0]["parts"] for call in calls)
+    assert first[1] == second[1] == {"inlineData": {"mimeType": "image/jpeg", "data": image_data}}
+    provider_context = {key: context[key] for key in ("statement", "fields", "diagram_required")}
+    assert json.loads(first[0]["text"]) == provider_context
+    assert json.loads(second[0]["text"]) == {
+        "context": provider_context,
+        "candidate": {key: value for key, value in draft.items() if key != "visual"},
+    }
+
+
 @pytest.mark.parametrize("change", ["wrong_answer", "missing_calculation", "wrong_field", "no_observations"])
 def test_visual_invalid_arithmetic_or_incomplete_evidence_discards_without_review(web_client, gemini, change):
     calls, outputs = gemini
@@ -604,3 +643,49 @@ def test_global_pending_limit_bounds_resources_before_consuming_quota(web_client
     response = web_client.post("/web-api/jobs", json={"context": CONTEXT}, headers=headers(account))
     assert response.status_code == 429
     assert len(gemini[0]) == 4 and usage()["global"] == 4
+
+
+@pytest.mark.parametrize("budget", [0, 3, "1", True])
+def test_provider_call_budget_must_be_an_integer_from_one_to_two(web_client, gemini, budget):
+    account = register(web_client)
+    response = web_client.post("/web-api/jobs", json={"context": CONTEXT, "max_provider_calls": budget},
+                               headers=headers(account))
+    assert response.status_code == 422 and not web_ai.jobs and not gemini[0] and usage() == {}
+
+
+def test_one_remaining_call_can_recognize_and_solve_readable_exercise(web_client, gemini):
+    calls, outputs = gemini
+    outputs.append({**PROPOSAL, "visual": NUMERIC_CONTROLS})
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, image=IMAGE,
+                                        recognize_controls=True, max_provider_calls=1))
+    assert body["result"]["proposal"] == PROPOSAL and body["result"]["visual"] == NUMERIC_CONTROLS
+    assert body["provider_calls"] == len(calls) == usage()["global"] == 1
+
+
+def test_one_remaining_call_keeps_visual_guidance_but_requires_second_review_for_answer(web_client, gemini):
+    calls, outputs = gemini
+    visual = {**NUMERIC_CONTROLS, "guidance": ["Observa las medidas del sólido para determinar su volumen."]}
+    outputs.append({**VISUAL, "visual": visual})
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, context={**CONTEXT, "diagram_required": True},
+                                        image=IMAGE, recognize_controls=True, max_provider_calls=1))
+    proposal = body["result"]["proposal"]
+    assert proposal["status"] == "unable_to_solve" and proposal["answers"] == []
+    assert "segunda llamada IA" in proposal["explanation"]
+    assert body["result"]["visual"] == visual
+    assert body["provider_calls"] == len(calls) == usage()["global"] == 1
+
+
+def test_provider_call_budget_is_checked_before_reserving_more_quota(web_client, gemini, monkeypatch):
+    original_consult = web_ai.consult_cloud
+
+    async def try_consulting_twice(user, body):
+        await original_consult(user, body)
+        return await original_consult(user, body)
+
+    monkeypatch.setattr(web_ai, "consult_cloud", try_consulting_twice)
+    account = register(web_client)
+    body = completed(web_client, create(web_client, account, max_provider_calls=1))
+    assert body["status"] == "error" and body["error"]["code"] == "run_budget"
+    assert body["error"]["provider_calls"] == body["provider_calls"] == len(gemini[0]) == usage()["global"] == 1

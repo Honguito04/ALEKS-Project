@@ -6,7 +6,7 @@ La automatización requiere **Chrome de escritorio 116 o posterior**, la extensi
 
 ## Actualización de versiones
 
-La conexión muestra **Web 0.6.9 · Extensión 0.6.9** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
+La conexión muestra **Web 0.6.10 · Extensión 0.6.10** y comprueba también el adaptador cargado en ALEKS. Una versión distinta se detiene antes de consultar o escribir, con instrucciones para recargar el componente antiguo. Después de actualizar el proyecto, compila con `scripts\start-web.cmd` o actualiza y compila con `scripts\update-web.cmd`. Recarga la extensión desde la carpeta `dist` indicada por el iniciador y después las pestañas de ALEKS y la web.
 
 ## Primera prueba en Windows
 
@@ -30,6 +30,8 @@ La extensión comprueba varias zonas visibles de cada casilla. También puede us
 Con la pestaña vinculada, puedes marcar la casilla de autorización y pulsar **Autorizar e iniciar recorrido** aunque falte un requisito. Si el ejercicio es incompatible o falta la vista previa, la web muestra el motivo junto al botón y el recorrido no se inicia. **Copiar diagnóstico de controles** comparte los motivos y cantidades observados sin incluir el HTML, el enunciado ni las credenciales. Las opciones que dependen de un diagrama requieren revisión manual.
 
 El flujo reutiliza las comprobaciones de la extensión: leer el enunciado, consultar al backend con la cuenta web, escribir, leer la respuesta representada por el editor, pulsar el control conocido de verificación una sola vez, esperar una devolución nueva **Correcta** y avanzar a otro ejercicio mediante los controles compatibles. Aplica los límites de ejercicios completos, tiempo y llamadas de IA: dos respuestas de un ejercicio cuentan como un ejercicio. Una respuesta incorrecta, un cambio inesperado, un formato incompatible o una entrega incierta detienen el recorrido; no se ensaya otra respuesta automáticamente.
+
+La web sugiere hasta dos llamadas IA por ejercicio, con un máximo de 100. Puedes editar ese límite. Si queda una sola llamada, el recorrido la puede usar en el siguiente ejercicio. Los diagramas que requieren una segunda revisión muestran el motivo de la detención si el presupuesto restante no la permite. La vista previa se consulta antes del recorrido y se reutiliza para el primer ejercicio.
 
 La vista previa es una consulta manual: consume cuota de la cuenta y aparece en las llamadas de la conexión. El presupuesto del recorrido limita las nuevas consultas iniciadas durante ese recorrido; reserva hasta dos llamadas por resolución y ajusta el consumo al recibir el resultado. Reutilizar la propuesta vigente no vuelve a consultar. Si la conexión se interrumpe antes de confirmar el consumo, se muestra como incierto, sin afirmar que se gastaron cero llamadas.
 

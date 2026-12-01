@@ -194,7 +194,7 @@ export class WebBridge {
     this.assert(c,epoch);
     if(selected.length!==1 || selected[0].id!==t.id || !window.focused)throw Error('ALEKS perdió el foco. El recorrido se detuvo antes de la siguiente operación.');
   }
-  private async solve(c:Connection,epoch:number,includeImage=false,expectedFingerprint=c.context?.fingerprint,activateForCapture=false):Promise<AssistView> {
+  private async solve(c:Connection,epoch:number,includeImage=false,expectedFingerprint=c.context?.fingerprint,activateForCapture=false,maxProviderCalls?:number):Promise<AssistView> {
     await this.session(c);const t=await this.bound(c,epoch),context=await this.read(c,epoch,includeImage);
     if(expectedFingerprint && context.fingerprint!==expectedFingerprint)throw Error('El ejercicio cambió sin un avance autorizado. Vuelve a leerlo antes de consultar.');
     if(!includeImage && context.fill_blockers.includes('choice_unrecognized'))throw Error(fillBlockerMessages.choice_unrecognized);
@@ -217,7 +217,8 @@ export class WebBridge {
       this.assert(c,epoch);
       started=true;
       const created=await this.request(c,'/jobs','POST',{context:modelContext,
-        ...(image?{image,recognize_controls:true,...(palette?{palette}:{})}:{})});
+        ...(image?{image,recognize_controls:true,...(palette?{palette}:{})}:{}),
+        ...(maxProviderCalls!==undefined?{max_provider_calls:maxProviderCalls}:{})});
       remote=z.uuid().parse(created.id);c.remote=remote;this.assert(c,epoch);
       const deadline=Date.now()+240_000;
       while(Date.now()<deadline) {
@@ -347,8 +348,10 @@ export class WebBridge {
         submitted:[...(this.submitted.get(t.id)||[])]}});this.progress(c);
     };
     const run:AleksAutomation=new AleksAutomation(command.limits,{
-      canSubmitParabola:true,canSubmitChoices:true,
-      now:()=>Date.now(),solve:async()=>{await ensure();return this.solve(c,epoch,includeImage,expectedFingerprint);},
+      canSubmitParabola:true,canSubmitChoices:true,canLimitProviderCalls:true,
+      now:()=>Date.now(),solve:async maxProviderCalls=>{
+        await ensure();return this.solve(c,epoch,includeImage,expectedFingerprint,false,maxProviderCalls);
+      },
       submit:async proposal=>{
         await ensure();
         const points=drawableParabola(proposal);

@@ -13,6 +13,8 @@ const contentMessages=event(),connections=event(),updated=event(),removed=event(
 const origin='https://demo.example.test';
 const metrics={submits:0,nexts:0,writes:0,creates:0,polls:0,deletes:0,cancels:0,unitClicks:0,submittedValues:[] as string[][],sent:[] as {tabId:number;type:string}[]};
 let currentContext:any,holdProvider=false,releaseProvider:(()=>void)|undefined;
+const visualUploads:{image:string;budget?:number}[]=[];
+let visualRequested=false;
 let proposalAnswers:{field_key:string;value:string;unit:string}[]|undefined;
 let feedbackMode:'correct'|'incorrect'|'uncertain'='correct';
 const native=new Set<number>();
@@ -23,6 +25,9 @@ Object.defineProperty(globalThis,'chrome',{configurable:true,value:{
   tabs:{onUpdated:updated,onRemoved:removed,query:async(query:chrome.tabs.QueryInfo)=>query.active?[tab(7)]:[tab(7),tab(8)],get:async(id:number)=>tab(id)},
   windows:{get:async()=>({id:1,focused:true})},
   permissions:{onRemoved:permissionsRemoved,contains:async()=>true},
+  debugger:{onDetach:event(),attach:async()=>{},detach:async()=>{},
+    sendCommand:({tabId}:chrome.debugger.Debuggee,method:string,params:object)=>
+      (window as any).takeAleksScreenshot(tabId,method,params)},
   storage:{session:{get:async()=>({}),set:async()=>{},remove:async()=>{}},local:{get:async()=>({}),set:async()=>{}}},
   alarms:{onAlarm:event(),create:()=>{},clear:async()=>true},
 }});
@@ -109,7 +114,9 @@ globalThis.fetch=async(destination:RequestInfo|URL,init?:RequestInit)=>{
   if(url.endsWith('/bridge/session'))return Response.json({user:{id:'account-a',email:'fixture@example.test'},expires_at:Date.now()/1000+3600});
   if(method==='DELETE'){metrics.deletes++;return new Response(null,{status:204});}
   if(url.endsWith('/bridge/jobs') && method==='POST'){
-    metrics.creates++;currentContext=JSON.parse(String(init?.body)).context;
+    const body=JSON.parse(String(init?.body));
+    metrics.creates++;currentContext=body.context;visualRequested=body.recognize_controls===true;
+    if(visualRequested)visualUploads.push({image:body.image,budget:body.max_provider_calls});
     return Response.json({id:'00000000-0000-4000-8000-000000000007'},{status:202});
   }
   if(url.includes('/bridge/jobs/')){
@@ -120,7 +127,8 @@ globalThis.fetch=async(destination:RequestInfo|URL,init?:RequestInit)=>{
       if(init?.signal?.aborted)abort();else init?.signal?.addEventListener('abort',abort,{once:true});
     });
     return Response.json({status:'completed',result:{fingerprint:currentContext.fingerprint,model:'synthetic-cloud',provider:'gemini',provider_calls:1,
-      verified:false,verification:'none',proposal:{status:'proposed',answers:proposalAnswers || [{field_key:'answer',value:metrics.nexts?'20':'12',unit:''}],
+      ...(visualRequested?{visual:{status:'recognized',family:'numeric',field_count:1,option_count:0,tools:[]}}:{}),
+      verified:false,verification:'none',proposal:{status:'proposed',answers:proposalAnswers || [{field_key:'answer',value:String((4+metrics.nexts)*(3+metrics.nexts)),unit:''}],
         explanation:'Proveedor simulado para probar transporte y acciones DOM.',missing_information:[]}}});
   }
   throw Error('Petición inesperada en la prueba: '+url);
@@ -149,7 +157,7 @@ void import('../../extension/src/content').then(()=>{
     },cancel:async()=>{metrics.cancels++;await contentRPC('stop');},setNative:(id:number,enabled:boolean)=>enabled?native.add(id):native.delete(id),
     legacyBusy:()=>false,focus:async()=>{}};
   const controller=new WebBridge(origin,deps);
-  const api={metrics,notices,connect,configureAnswers,
+  const api={metrics,notices,connect,configureAnswers,visualUploads,
     request:(command:string,data:Record<string,unknown>={},requestId=crypto.randomUUID())=>new Promise<any>((resolve,reject)=>{
       const timeout=setTimeout(()=>{pending.delete(requestId);reject(Error('El puente no respondió al comando '+command));},10000);
       pending.set(requestId,message=>{clearTimeout(timeout);resolve(message);});port._messages.emit({requestId,command,...data});

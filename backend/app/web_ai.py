@@ -37,6 +37,7 @@ def auth_active(user):
 class CloudRequest(AssistRequest):
     recognize_controls: bool = Field(default=False, strict=True)
     palette: list[PaletteTool] | None = Field(default=None, min_length=1, max_length=16)
+    max_provider_calls: int = Field(default=2, strict=True, ge=1, le=2)
 
     @model_validator(mode="after")
     def recognition_requires_image(self):
@@ -179,8 +180,10 @@ async def gemini_chat(client, user, body, instructions, schema, candidate=None):
     # cannot schedule another request on this worker in that interval.
     if not auth_active(user):
         raise ProviderError("session_expired", "La sesión terminó. Inicia sesión de nuevo.")
-    reserve_call(user["id"])
     meter = _call_meter.get()
+    if meter is not None and meter.provider_calls >= meter.max_provider_calls:
+        raise ProviderError("run_budget", "Se alcanzó el máximo de llamadas IA autorizado para este ejercicio.")
+    reserve_call(user["id"])
     if meter is not None:
         meter.provider_calls += 1
     context = body.context.model_dump(exclude={"fingerprint", "can_fill_integer"}, exclude_none=True)
@@ -246,6 +249,8 @@ async def consult_visual(client, user, body, recognize=False):
     if arithmetic != "consistent":
         reason = "la respuesta no coincide con el cálculo" if arithmetic == "mismatch" else "no se pudo comprobar la cuenta en la gramática y recursos admitidos"
         return discarded(body, f"Propuesta visual descartada: {reason}. No hay una respuesta utilizable.", 1, **visual)
+    if getattr(body, "max_provider_calls", 2) == 1:
+        return discarded(body, "Este ejercicio requiere una segunda llamada IA para revisar la interpretación de la imagen. Aumenta el máximo de llamadas IA del recorrido.", 1, **visual)
     review = await gemini_chat(client, user, body, REVIEW_INSTRUCTIONS, VisualReview, candidate)
     if review.status == "needs_context":
         return result(body, AssistProposal(status="needs_context", answers=[],
@@ -332,6 +337,7 @@ class WebJob:
     error: dict | None = None
     provider_calls: int = 0
     bridge_token_id: str | None = None
+    max_provider_calls: int = 2
 
 
 jobs: dict[str, WebJob] = {}
@@ -388,7 +394,8 @@ async def create_job(body: CloudRequest, user=Depends(current_user)):
             raise HTTPException(429, "El servicio está ocupado; espera antes de iniciar otra consulta.")
         jobs.pop(min(finished, key=lambda item: item[1].created)[0], None)
     key = str(uuid4())
-    job = WebJob(user["id"], user["session_id"], time.monotonic(), bridge_token_id=user.get("bridge_token_id"))
+    job = WebJob(user["id"], user["session_id"], time.monotonic(), bridge_token_id=user.get("bridge_token_id"),
+                 max_provider_calls=body.max_provider_calls)
     jobs[key] = job
 
     async def run():

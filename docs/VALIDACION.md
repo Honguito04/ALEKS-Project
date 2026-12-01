@@ -1,6 +1,14 @@
 # Validación ejecutada
 
-Actualización: 21 de noviembre de 2026 (UTC). Entorno Linux, Python 3.12, Node 24 y Chromium administrado. Las revisiones anteriores conservan sus resultados históricos.
+Actualización del 1 de diciembre de 2026 (UTC). Entorno Linux, Python 3.12, Node 24 y Chromium administrado. Las revisiones anteriores conservan sus resultados históricos.
+
+## Revisión 0.6.10 · Capturas y límite del recorrido
+
+Chromium tomó tres capturas JPEG distintas de los ejercicios de prueba. El puente de producción reutilizó la primera vista previa, autorizó hasta dos llamadas para el segundo ejercicio y una para el tercero, y escribió 12, 20 y 30 en el editor. El recorrido recibió tres calificaciones «Correcta», pulsó Siguiente dos veces y se detuvo al llegar a tres ejercicios.
+
+La API de prueba adjuntó a Gemini una captura con las dimensiones de un rectángulo y los tres botones de unidades. La respuesta simulada identificó los botones y propuso 18 cm². El servidor comprobó la cuenta y solicitó una segunda revisión. Con una sola llamada autorizada para un diagrama que requiere revisión, conservó las indicaciones visuales y explicó la detención sin publicar una respuesta. Reticle verificó la carga de la web local y la respuesta de la API de sesión. El flujo usa una cuenta de prueba, un editor de ALEKS simulado y respuestas de Gemini simuladas. Falta validar la interpretación con un modelo y una clave configurados y la entrega en ALEKS real.
+
+Pasaron 491 pruebas de backend, 352 unitarias, 24 de navegador del puente y 31 de navegador de la web. Se omitieron seis pruebas de PostgreSQL. Compilaron la web y la extensión.
 
 ## Revisión 0.5.4: dos recuadros comprobados con Reticle
 

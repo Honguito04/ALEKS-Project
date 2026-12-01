@@ -64,7 +64,22 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
   const [nativeKeyboard, setNativeKeyboard] = useState(false);
   const [includeImage, setIncludeImage] = useState(false);
   const [authorized, setAuthorized] = useState(false);
-  const [limits, setLimits] = useState({ maxExercises: '1', maxMinutes: '5', maxAICalls: '2' });
+  const [limits, setLimits] = useState({ maxExercises: '1', maxMinutes: '5', maxAICalls: '2', customizedAICalls: false });
+
+  function updateLimit(key: 'maxExercises' | 'maxMinutes' | 'maxAICalls', value: string) {
+    setLimits(previous => {
+      const next = { ...previous, [key]: value };
+      if (key === 'maxAICalls') next.customizedAICalls = true;
+      if (key === 'maxExercises' && !next.customizedAICalls) {
+        const exercises = Number(value);
+        if (Number.isInteger(exercises) && exercises >= 1 && exercises <= 100) {
+          next.maxAICalls = String(Math.min(100, exercises * 2));
+        }
+      }
+      return next;
+    });
+    setAuthorized(false);
+  }
 
   function revoke(capability: IssuedCapability | null) {
     if (!capability) return;
@@ -367,7 +382,13 @@ export default function AleksBridge({ userId, csrfToken, request, disconnectRef,
         <p className="field-help">{palettePlan ? 'El recorrido usa los controles nativos de Chrome para aplicar los pasos, comprueba la respuesta, verifica y avanza cuando ALEKS confirma «Correcta».' : choice ? 'El recorrido marca las opciones propuestas y comprueba la selección completa antes de verificar.' : graphing ? 'El recorrido usa la vista previa comprobada para marcar los cinco puntos, dibujar la curva y verificar tras comprobar ambos.' : power ? 'El recorrido comprueba la función completa y su exponente en el recuadro de ALEKS antes de verificar.' : 'El recorrido admite recuadros numéricos, grupos de opciones reconocidos, parábolas, cuadráticas y pasos con herramientas compatibles.'}</p>
         <fieldset disabled={Boolean(busy) || running} className="bridge-limits">{([
           ['maxExercises', 'Máximo de ejercicios', 100], ['maxMinutes', 'Máximo de minutos', 120], ['maxAICalls', 'Máximo de llamadas IA', 100],
-        ] as const).map(([key, label, max]) => <div key={key}><label htmlFor={`bridge-${key}`}>{label}</label><input id={`bridge-${key}`} type="number" min="1" max={max} step="1" value={limits[key]} onChange={event => { setLimits(previous => ({ ...previous, [key]: event.target.value })); setAuthorized(false); }} /></div>)}</fieldset>
+        ] as const).map(([key, label, max]) => <div key={key}>
+          <label htmlFor={`bridge-${key}`}>{label}</label>
+          <input id={`bridge-${key}`} type="number" min="1" max={max} step="1" value={limits[key]}
+            aria-describedby={key === 'maxAICalls' ? 'bridge-ai-limit-help' : undefined}
+            onChange={event => updateLimit(key, event.target.value)} />
+        </div>)}</fieldset>
+        <p id="bridge-ai-limit-help" className="field-help">Se sugieren dos llamadas de IA por ejercicio, hasta 100. Puedes ajustar ese máximo. El recorrido puede detenerse antes si alcanza el límite de llamadas o de tiempo.</p>
         {!graphing && !choice && !palettePlan && <label className="check-label"><input type="checkbox" checked={nativeKeyboard} disabled={Boolean(busy) || running} onChange={event => { setNativeKeyboard(event.target.checked); setAuthorized(false); }} />Usar teclado de Chrome en la pestaña vinculada</label>}
         {!startDiagnosis && blockers.length > 0 && <p id="bridge-fill-blockers" className="result-caution">{blockers.join(' ')} {context?.choice_diagnostic?.reason}</p>}
         {(unsupported || (context && startDiagnosis)) && <button className="inline-button" onClick={() => void copyDiagnostic()}>Copiar diagnóstico de controles</button>}

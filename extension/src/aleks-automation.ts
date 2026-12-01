@@ -17,8 +17,9 @@ export interface AutomationView {
 export interface AutomationDependencies {
   canSubmitParabola?:boolean;
   canSubmitChoices?:boolean;
+  canLimitProviderCalls?:boolean;
   now():number;
-  solve():Promise<AssistView>;
+  solve(maxProviderCalls:number):Promise<AssistView>;
   submit(proposal:AssistView):Promise<unknown>;
   next():Promise<unknown>;
   cancel():Promise<unknown>;
@@ -47,6 +48,8 @@ export class AleksAutomation {
   }
 
   get view():AutomationView {return {...this.state,limits:{...this.state.limits}};}
+
+  private get minimumProviderCalls() {return this.deps.canLimitProviderCalls?1:2;}
 
   private acceptProposal(raw:AssistView) {
     const proposal:AssistView={id:raw.id,context:assistContextSchema.parse(raw.context),result:assistResultSchema.parse(raw.result)};
@@ -119,7 +122,8 @@ export class AleksAutomation {
     }
     const parsed=automationLimitsSchema.parse(limits);
     if(parsed.maxExercises<=this.state.accepted)throw Error(`Aumenta el máximo de ejercicios por encima de ${this.state.accepted} para continuar.`);
-    if(parsed.maxAICalls<this.state.aiCalls+2)throw Error(`Aumenta el máximo de llamadas IA a ${this.state.aiCalls+2} o más para consultar el siguiente ejercicio.`);
+    const requiredCalls=this.state.aiCalls+this.minimumProviderCalls;
+    if(parsed.maxAICalls<requiredCalls)throw Error(`Aumenta el máximo de llamadas IA a ${requiredCalls} o más para consultar el siguiente ejercicio.`);
     // La validación anterior no altera la finalización ni consume su avance.
     this.locked=true;this.state.busy=true;
     this.state.limits=parsed;this.state.started=this.deps.now();
@@ -147,23 +151,26 @@ export class AleksAutomation {
     try {
       this.guard();
       if(this.state.phase==='LEYENDO') {
-        // El proveedor puede usar dos pasadas. Reservarlas antes de llamar
-        // mantiene el límite incluso si falla la red o no llega un resultado.
-        if(this.state.aiCalls+2>this.state.limits.maxAICalls) {
-          await this.complete('Límite de consultas alcanzado: se necesitan dos llamadas disponibles para iniciar otra resolución.');
+        const availableCalls=this.state.limits.maxAICalls-this.state.aiCalls;
+        if(availableCalls<this.minimumProviderCalls) {
+          await this.complete('Límite de consultas alcanzado. Aumenta el máximo de llamadas IA para consultar otro ejercicio.');
         } else {
-          this.state.aiCalls+=2;
+          // Conserva la reserva si se pierde la respuesta del servidor.
+          const reservedCalls=Math.min(2,availableCalls);
+          this.state.aiCalls+=reservedCalls;
           await this.phase('RESOLVIENDO','Consultando el ejercicio con el proveedor de IA…');
           let proposal:AssistView;
-          try {proposal=await this.deps.solve();}
+          try {proposal=await this.deps.solve(reservedCalls);}
           catch(error) {
             const calls=error && typeof error==='object' && 'providerCalls' in error?error.providerCalls:undefined;
-            if(typeof calls==='number' && Number.isInteger(calls) && calls>=0 && calls<=2)this.state.aiCalls-=2-calls;
+            if(typeof calls==='number' && Number.isInteger(calls) && calls>=0 && calls<=2)this.state.aiCalls+=calls-reservedCalls;
             throw error;
           }
           this.guard();
           const result=assistResultSchema.parse(proposal.result);
-          this.state.aiCalls-=2-assistProviderCalls(result);
+          const usedCalls=assistProviderCalls(result);
+          this.state.aiCalls+=usedCalls-reservedCalls;
+          if(usedCalls>reservedCalls)throw Error('El servidor superó el límite autorizado de consultas IA. El recorrido se detuvo antes de entregar.');
           this.acceptProposal(proposal);await this.persist();this.guard();
         }
       } else if(this.state.phase==='LISTO') {
@@ -182,7 +189,7 @@ export class AleksAutomation {
         if(this.state.accepted>=this.state.limits.maxExercises)await this.complete(`Límite de ejercicios alcanzado (${this.state.accepted}/${this.state.limits.maxExercises}). ALEKS confirmó «Correcta». Aumenta el máximo y pulsa Continuar desde la respuesta correcta para seguir.`,true);
         else await this.phase('CORRECTA','ALEKS confirmó «Correcta» para esta entrega. Preparado para avanzar.');
       } else if(this.state.phase==='CORRECTA') {
-        if(this.state.aiCalls+2>this.state.limits.maxAICalls) {
+        if(this.state.aiCalls+this.minimumProviderCalls>this.state.limits.maxAICalls) {
           await this.complete('Límite de consultas alcanzado. Se conserva la respuesta correcta: aumenta el máximo de llamadas IA y pulsa Continuar desde la respuesta correcta.',true);
         } else {
           this.state.canContinue=false;
